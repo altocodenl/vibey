@@ -1,5 +1,9 @@
 # Vibey development notes
 
+## 2026-11-30
+
+The insight: the project starts as an undifferentiated space. You add things to it, files, or other projects. But you don't see them through a full reveal by opening them, and only like that. You can also see glimpses of them in the main view. There's no left pane. You open things and they start small, you jump into them and they become bigger, in a modal. Then you go back to the previous view. The inner view is the file itself. The outer is the files, which you can organize. You can then play with opening two modals side by side (for example, chat). the rigidity of one-file-open goes away.
+
 ## 2026-11-29
 
 OK, core and in hindsight obvious solution for managing an engine: create an engine project, also running on the engine, to interact with AI and set the config of the engine there! That's it. Use the same form, because it works.
