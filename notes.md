@@ -1,5 +1,53 @@
 # Vibey development notes
 
+## 2026-11-29
+
+OK, core and in hindsight obvious solution for managing an engine: create an engine project, also running on the engine, to interact with AI and set the config of the engine there! That's it. Use the same form, because it works.
+Destek can run inside vibey-host. The problem is that I cannot go "in" vibey host yet, because I have no UI for it. But it's just a matter of access! The admin could just go in there. admin.app.hivibey.com . Call it a honeypot. I cannot run the node or redis there through a vibey app (it won't bootstrap, at least I cannot see it), but you can definitely do a redis-cli there instead of messing up through ssh.
+
+Don't create a separate process running for destek just to collect, just give access to destek to go get logs.
+
+With destek being able to do system calls, you could even get cpu/mem/disk with destek sequences. Or make it call scripts.
+
+Have a second destek in a different server keep watch over the first destek, and warn or even restart the first if necessary. And the first keeps watch over the second. That'd take us a very long way.
+
+Starting with creating a project doesn't work. You need a space from which to differentiate a project. It's awkward to start with n projects. There's no home, no root. What I need is a home project, really. it is the root project, also works as root (unless you explicitly limit other projects, from other projects, from listing it). From that root project, you create other projects, you differentiate. But you have your own personal scratchpad.
+
+- You start with an inbox and a notepad.
+- The inbox can send things to other projects.
+- From your main projects you can search across your projects! this is key. also manage your engines.
+- The file view doesn't really work well, it's not helpful. Again, we're forcing things onto files, like we do onto projects. main.md was a good expedient, but is it good enough? There should be a space from which we can differentiate.
+- Where does the host project live? It could be just app.hivibey.com, or it would be <username/userid>.app.hivibey.com . Your own URL, your own email.
+
+Having a root project and engine projects really makes the picture come alive. This awkwardness of straddling blocky boxes dissipates, the space becomes more malleable, workable. But is the inner view, as is, good enough? I could move the tabs to the right pane, that could work better, and give more oxygen to the left pane. And then they could be usable on the phone as fast switchers.
+
+Lotus notes: everything is a db. in vibey, everything's a file. ux ideas from lotus:
+- workspace (a desktop with icons)
+- docs start as read-only
+
+Any explanation is a story. Even a strict explanation, even a proof, can be understood as a story. Stories can be self-referential and precise, but not only that. Human development could be understood through the range of shapes and patterns that appear in stories.
+
+Thinking of not doing four demos, but just one that does it all.
+
+The core question right now: how do I start differentiating the space in the outer view? And how in the inner view? And, if the outer view is a project, why would we have two views at all? And how would you create a project from another project? To maintain and deepen the feeling, the form must be surprising.
+
+New TODO:
+- personal/root project. And it has its own inbox!
+- engine projects (this completes the picture for engines)
+- vibey-host with own project for admin
+- run destek in vibey-host and make vibey-host mount the host's FS as read-only to get system files
+- docs start as read-only, except perhaps for main.md. Not sure about this one.
+
+bigger TODO: destek, email, autobackup, engine, migrate, the demo
+
+How difficult would it to become a registrat?
+
+## 2026-11-28
+
+In a fever with destek, it's incredibly powerful. Well, not destek, just the simplifying ideas.
+
+The thing with having secrets on disk for an app, vs passing them as env variables. If the process dies or needs to be restarted, how can the env variables be collected, if not from disk? A remote service wouldn't do the trick, because it needs a secret to get into, unless the "machine" is trusted, but this sounds like a great attack surface in itself, because it removes the zero-trust property.
+
 ## 2026-11-27
 
 Using destek in vibey:
