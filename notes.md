@@ -4,6 +4,16 @@
 
 The insight: the project starts as an undifferentiated space. You add things to it, files, or other projects. But you don't see them through a full reveal by opening them, and only like that. You can also see glimpses of them in the main view. There's no left pane. You open things and they start small, you jump into them and they become bigger, in a modal. Then you go back to the previous view. The inner view is the file itself. The outer is the files, which you can organize. You can then play with opening two modals side by side (for example, chat). the rigidity of one-file-open goes away.
 
+Create new at the bottom, or also at the first position. not a full modal, which is too far, but rather an in place modal that lets you choose file, chat, or upload options. the name can come later, when you work on the file. the small view of the file shows its first few whatevers (chars, chat), it's a sneak peek or thumbnail. when opening, you see more. you can edit, rename. but as a modal, with the project always in the background.
+
+creating a new project works also like that, you have a sneak peek and when you click, you just go to another project.
+
+there's a big search bar below that does full-text search, not just on names.
+
+from your root project you can even create the engines. they don't have to go on settings.
+
+The new interface is gentle. The existing one is not, it asks you to decide too much, too rushed. It doesn't combine.
+
 ## 2026-11-29
 
 OK, core and in hindsight obvious solution for managing an engine: create an engine project, also running on the engine, to interact with AI and set the config of the engine there! That's it. Use the same form, because it works.
