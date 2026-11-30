@@ -14,6 +14,115 @@ from your root project you can even create the engines. they don't have to go on
 
 The new interface is gentle. The existing one is not, it asks you to decide too much, too rushed. It doesn't combine.
 
+You could also add a database, an app, an engine. It's a bit like a lego with just a few good pieces. What will be the next differentiation I make?
+
+https://www.jannis.io/why-i-cant-sell-you-a-eur1-email-inbox/
+selling email in the EU requires you to comply to NIS2!
+
+idea: authenticator app per project or at root
+
+OK, I'm consumed by the idea of a new, unifying UI:
+tags, you get tagaway with a good query search.
+when uploading pivs, autotag with dates.
+store tags in .tags files, then aggregate when listing files. tags can have spaces but no newlines, so .tags are newline separated tags
+how do you tag? add a section for it inside the file itself, also when creating the file with an icon
+
+only keep a short column on the left. vibey icon, settings, logout, home (if you're home, just show it differently, to tell you you're home). Below, the last three projects you opened. In mobile, bar is at the top, four buttons only, no recent projects, you just go back home.
+
+for home, it's called "root", and it's a tree? i'm unconvinced, the icon looks strange. perhaps home can be both home and a pine.
+bi-house-fill + bi-tree-fill, with three being 2/3 of the size. home or root.
+
+five items per row on the screen, on phone two.
+
+when clicking on an item, it doubles in width and height (if on the right, it expands to the left). clicking on the expanded opens it. it's a modal, which can be made full screen, taking up most of the page (say, 95%). You can also go left and right, like a carrousel. basic but convenient.
+what is shown when expanding? perhaps a small preview, also options for rename/delete.
+
+the items are just shown in the order that they are created.
+
+use the query language of @ to search for things. for example: @tag:
+big search bar at the bottom, where you can also run @queries.
+@tag:<tag match>, @type:md, @type:piv, @type:pdf, @type:chat, @in:<folder match>
+make the url auto-update with the query! so you can link to it
+
+main is already created, then you have the plus. the plus, when clicked, duplicates and gives room to pick what (that goes on the top), name is not shown or required, but you can expand the modal with a pen to put a name. otherwise, we default to "doc X" or "app X".
+
+how do you show a folder? you change the path on top of the view, but you stay "out", there's no modal. show breadcrumbs for nested folders that have things. hide empty folders.
+
+when opening a chat, put it at the right and taking 1/3 of the space, with the chance to fully expand it. if you open another thing, whatever it is, it fits on the left pane.
+
+the top of each pane allows you to rename, download, same as now.
+
+move ongoing upload to a box that shows progress, instead of blocking entire view, and show things as they appear
+
+you're creating a linear sequence of things (text, pivs, chats).
+
+types of things: doc/pdf/piv(aud)/sqlite, chat, app, project, engine, folder.
+no such thing as a nested project. creating a project in another project either initializes the project or adds a shortcut to it.
+
+when you have 1 or 2 things open, show that in the url, so things are reloadable.
+
+how do you go back to the project? breadcrumb with home and tree on the left? but that's only for projects in the home. then, the project itself is the second item in the breadcrumb, unless it is the root project.
+
+Can the root project also have its own vibey/access.md? Why not? You need to be careful, but it's useful to share with someone else you really trust, just in case something happens to you.
+
+Both search and pane disposition should be reflected in the URL!
+
+unrelated: infiltrating .js websocket for chat in app, also for a script too, so the frontend of your app is not isolated. the backend is already accessible, this is about opening the frontend. it could load a second .js that does this connection.
+
+For the plane: download projects (or perhaps sync) to your local.
+
+DONE:
+- Fix relative links from chat.
+- Fix 500 when chat is going and we try to load files.
+- Fix rg prompt (no grep).
+- Refresh docs too
+
+Later: by default, host project has access to other projects owned by the owner, or to which the owner has access.
+
+New TODO:
+- Personal/root project. Autocreate for existing users that can create projects.
+- Engine projects (this completes the picture for engines). Autocreate for existing engines. Limit it substantially, just allow to change vibey/engine.md
+- vibey-host with own project for admin. Autocreate it for existing host.
+- Make vibey-host mount the host's FS as read-only to get system files (for destek access).
+- New view:
+   - New outer view: show all items, new button, breadcrumb.
+   - Panes: full pane, right pane, left pane.
+   - Search: improve list files to take a query
+   - Both search and pane disposition should be reflected in the URL
+
+TODO
+   - migration
+      - personal blog
+      - altocode home
+      - github repos
+      - user #2
+      - user #3
+   - demos
+      - the trip
+      - the quote
+      - the checklist
+      - the website
+   - devops
+      - Simple secret vault, with authenticator included
+      - destek
+         - logs
+         - stats
+         - pings
+      - renew wildcard subdomain automatically
+   - engine
+      - show better "in progress" state for projects in a new engine
+      - grant others the right to create projects
+      - redirect traffic from domain: certbot, redirect single path, redirect to folder (forbid going up past the original target)
+      - provision engines
+   - access
+      - ask for consent before running AI on a project you don't own
+      - email to project
+      - open ports on containers
+   - project
+      - autobackup
+      - CSRF tokens to prevent CSRF attacks between projects (CSRF from outside Vibey is already mostly covered by headers): support GET /auth/user, change prompt
+   - tests: local mode, client tests
+
 ## 2026-11-29
 
 OK, core and in hindsight obvious solution for managing an engine: create an engine project, also running on the engine, to interact with AI and set the config of the engine there! That's it. Use the same form, because it works.
@@ -77,7 +186,7 @@ I have a feeling that leaving things in vibey makes them a bit messy. Haven't fo
 
 The colored text is also throwing me off, colors are OK, but in text they are too much.
 
-TODO:
+TODO small:
 - Fix relative links from chat.
 - Fix 500 when chat is going and loading
 - Refresh docs too
