@@ -3500,7 +3500,7 @@ views.inner = function () {
                      ['div', {
                         class: 'flex-auto lh-copy overflow-auto vgray',
                         opaque: true,
-                     }, ['LITERAL', localPaths (marked.parse (content || ''), file.name.split ('/').slice (0, -1).join ('/'))]]
+                     }, ['LITERAL', localPaths (marked.parse (content || '', {breaks: true}), file.name.split ('/').slice (0, -1).join ('/'))]]
                      : ['div', {
                         class: 'flex-auto mt2 overflow-hidden',
                         id: 'file-editor',
@@ -4147,7 +4147,7 @@ views.chat = function (read, name, getContent) {
                      if (tool) return renderToolResult (tool);
                      return ['pre', {class: 'code f7 ma0 mw-100 overflow-x-auto pa2'}, b];
                   }
-                  return ['LITERAL', localPaths (marked.parse (b), '')];
+                  return ['LITERAL', localPaths (marked.parse (b, {breaks: true}), '')];
                };
                var isToolResult = shell && parseToolResult (truncatedBody || body);
                var stopButton = function () {
