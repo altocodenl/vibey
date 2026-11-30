@@ -39,8 +39,8 @@ cd "$1"
 BASE_URL="$3" node <<'NODE'
 var fs = require ('fs');
 var config = fs.readFileSync ('config.4tx', 'utf8');
-if (! /^email enable [01][ \t]*$/m.test (config) || ! /^baseURL .+$/m.test (config)) {
-   throw new Error ('Expected email enable and baseURL entries in config.4tx');
+if (! /^email enable [01][ \t]*$/m.test (config) || ! /^baseURL .+$/m.test (config) || ! /^cloud [01]$/m.test (config)) {
+   throw new Error ('Expected email enable, baseURL and cloud entries in config.4tx');
 }
 config = config.replace (/^email enable [01][ \t]*$/m, 'email enable 1');
 config = config.replace (/^cloud 0$/m, 'cloud 1');
