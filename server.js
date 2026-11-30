@@ -766,6 +766,7 @@ project.run = async function (proj, command, options) {
    try {
       var result = await project.agentRun (id, ['sh', '-c', command], {... options, 'catch': true}, docker);
       if (result.error && result.error.error === 'AgentExited' && result.error.stderr.match (/^Error response from daemon: (?:container .+ is not running|No such container)/)) {
+         if (! await redis ('exists', 'project:' + proj.id)) return result;
          if (proj.engine && proj.engine !== 'host') await run (... docker, 'network', 'create', '-o', 'com.docker.network.bridge.enable_icc=false', 'vibey-projects', {catch: true});
          var recreate = await run (... docker, 'run', '--init', '--restart', 'unless-stopped', '--network', 'vibey-projects', '-v', id + ':/project', '--name', id, '-d', 'vibey-project', {catch: true});
          if (proj.engine && proj.engine !== 'host' && recreate.code && /Unable to find image 'vibey-project:/.test (recreate.stderr)) {
@@ -2139,13 +2140,13 @@ var routes = [
 
       if (match.owner !== rq.user.id) return reply (rs, 403, {error: 'Only the project owner can delete the project'});
 
-      await project.remove (match);
-
       await redis ([
          ['del',  'project:' + rq.data.params.id],
          ['srem', 'owner:' + rq.user.id, 'project:' + rq.data.params.id],
          ... await projectAccessCleanup (rq.data.params.id)
       ]);
+
+      await project.remove (match);
 
       reply (rs, 200);
    }],
@@ -2170,7 +2171,7 @@ var routes = [
       var accessFile = await allowOp (userId, rq.projectId, 'read', 'vibey/access.md');
 
       var [result, sockets] = await Promise.all ([
-         project.run (rq.project, "find /project -type f -not -path '/project/.git/*' -printf '%s %T@ %P\\0'", {catch: true}),
+         project.run (rq.project, "find /project -ignore_readdir_race -path /project/.git -prune -o -type f -printf '%s %T@ %P\\0'", {catch: true}),
          project.run (rq.project, 'cat /proc/net/tcp /proc/net/tcp6 2>/dev/null', {catch: true}),
       ]);
       if (result.code) return reply (rs, 500, {error: 'Could not list files'});

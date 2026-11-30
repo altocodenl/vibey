@@ -2095,6 +2095,42 @@ if (mode === 'server') {
                }) ();
             }],
             ['Delete project with a removed container', 'delete', function (s) {return '/project/' + s.fourthProjectId}, 200],
+            ['Create a fifth project', 'post', '/project', {name: 'fifth'}, 200, function (s, rq, rs) {
+               s.fifthProjectId = rs.body.id;
+               s.fifthProject = CONFIG.cloud ? rs.body.subdomain : rs.body.id;
+               s.beforeFifth = {cookie: s.headers.cookie, csrf: s.headers ['x-csrf'], projectCsrf: s.projectCsrf, projectSubdomain: s.projectSubdomain};
+               return true;
+            }],
+            CONFIG.cloud ? projectLogin ('fifth project', 'fifthProject') : useProject ('fifthProject'),
+            ['Queue commits on the fifth project', 'get', '/', 200, function (s, rq, rs, next) {
+               Promise.all (dale.go (dale.times (20), function (k) {
+                  return projectFetch (s, '/project/write', {path: 'queued' + k + '.md', content: 'x'});
+               })).then (function (results) {
+                  if (! assert (['writes', dale.fil (results, undefined, function (result) {if (result === null) return 1}).length, 0, teishi.test.equal])) return next ({code: 0, error: validationError, request: rq});
+                  next (null, rs);
+               }, next);
+            }],
+            ['Delete project with queued commits', 'delete', function (s) {return '/project/' + s.fifthProjectId}, 200, function (s, rq, rs, next) {
+               setTimeout (function () {
+                  Promise.all ([
+                     run ('docker', 'ps', '-aq', '-f', 'name=^/vibey-project-' + s.fifthProjectId + '$'),
+                     run ('docker', 'volume', 'inspect', 'vibey-project-' + s.fifthProjectId, {catch: true}),
+                  ]).then (function ([container, volume]) {
+                     if (! assert ([
+                        ['container after delete', container.stdout || '', '', teishi.test.equal],
+                        ['volume after delete', volume.code, 1, teishi.test.equal],
+                     ])) return next ({code: 0, error: validationError, request: rq});
+                     next (null, rs);
+                  }, next);
+               }, 3000);
+            }],
+            ['Restore session after fifth project', 'get', '/', 200, function (s) {
+               s.headers.cookie = s.beforeFifth.cookie;
+               s.headers ['x-csrf'] = s.beforeFifth.csrf;
+               s.projectCsrf = s.beforeFifth.projectCsrf;
+               s.projectSubdomain = s.beforeFifth.projectSubdomain;
+               return true;
+            }],
             CONFIG.cloud ? [
                ['Login as another user', 'post', '/auth/login', {email: 'user2@example.com'}, 200, function (s, rq, rs) {
                   s.user1Headers = {cookie: s.headers.cookie, 'x-csrf': s.headers ['x-csrf']};

@@ -1508,9 +1508,10 @@ B.mrespond ([
       clearTimeout (B.get ('pending', 'idle'));
       B.call (x, 'mset', ['pending', 'idle'], undefined);
       var name = B.get ('file', 'name') || '';
-      if (pending.length || B.get ('view') !== 'files' || ! /\.chat\.md$/.test (name) || type (content) !== 'string') return;
-      var ids = content.match (/^əəə head [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/gim) || [];
+      if (pending.length || B.get ('view') !== 'files' || type (content) !== 'string') return;
+      var ids = /\.chat\.md$/.test (name) && content.match (/^əəə head [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/gim) || [];
       var lastId = ids.length ? ids [ids.length - 1].slice ('əəə head '.length) : undefined;
+      var before = content;
       var timer = setTimeout (function () {
          if (B.get ('pending', 'idle') !== timer || B.get ('file', 'name') !== name) return;
          var again = function () {
@@ -1520,7 +1521,27 @@ B.mrespond ([
             return rs.ok ? rs.text () : content;
          }).then (function (text) {
             if (B.get ('pending', 'idle') !== timer || B.get ('file', 'name') !== name || text === content) return again ();
+            if (content !== before || (B.get ('fileEdits') || []).some (function (edit) {return edit.file === name})) return again ();
             content = text;
+            if (! /\.chat\.md$/.test (name) && c ('#file-editor')) {
+               var lines = function (text) {
+                  return text.match (/[^\n]*\n|[^\n]+$/g) || [];
+               };
+               var sentinel = {};
+               var diff = B.diff ([sentinel].concat (lines (editor.getValue ())), [sentinel].concat (lines (text)));
+               if (diff === false) editor.setValue (text);
+               else editor.operation (function () {
+                  var line = 0, removed = 0, added = [];
+                  dale.go (diff.slice (1).concat ([['keep']]), function (entry) {
+                     if (entry [0] === 'rem') return removed++;
+                     if (entry [0] === 'add') return added.push (entry [1]);
+                     if (removed || added.length) editor.replaceRange (added.join (''), {line: line, ch: 0}, {line: line + removed, ch: 0});
+                     line += added.length + 1;
+                     removed = 0;
+                     added = [];
+                  });
+               });
+            }
             B.call (x, 'change', 'content');
          }, again);
          B.call (x, 'get', '/project/message/' + lastId + '/' + filePath (name), function (x, error, rs) {
