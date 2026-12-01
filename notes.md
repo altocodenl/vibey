@@ -1,5 +1,50 @@
 # Vibey development notes
 
+## 2026-12-01
+
+Six modes:
+- Anonymous user: see all publicly listed projects, click on any to go into them and read.
+- Logged in user with no access to any project. Same as the above.
+- Logged in user with access to a project: see the project, be able to go into it, have a toggle at the bottom that shows you listed projects.
+
+A tension that's coming up now: do we show all listed projects inside your home? Wouldn't that be a bit confusing? It would. Perhaps we need a pseudo-project that's "public projects". When you're logged out, you are in there and that's it, you have no home yet in vibey (tough as it sounds). When you log in but you don't have any project, you see the public projects pseudoproject as the only project on your space, and you can go into it. You can come out, but you can still not add anything. Or rather, when you click on add, you're shown the modal to upgrade (or ask for access to someone with a project, or install your own).
+
+OK, so, from the top:
+
+Six modes:
+1. Anonymous user: be already in the public pseudoproject. Click on any to go into them and read.
+2. Logged in user with no access to any project. See the public pseudoproject from outside and have the plus that takes you to the upgrade modal.
+3. Logged in user with access to a project: see the project, be able to go into it, show the public projects also. Public first, public last? It'd be interesting to always show the public projects, but wouldn't that be confusing? You'd see the published always there, tantalizing you, intruding your private space. This is a political and social decision. Let's go with the bold choice of putting public projects first, on the top left, and then your own add to it. Eliminate the individual, isolated blank slate.
+4. Logged in user with access to an engine: don't see the engine, but allow to add things. The home project actually is a project, not a pseudo view. However, this access trigger is too fickle, or not? No, it has to be done like this, otherwise every user would have a project in the host for their own projects, and it goes against the rule of having an engine.
+
+I have to stop the enumeration here. Where does a user's home project live? In the first engine to which they have access? Something I definitely do not want is to have first to go into an engine, then into its projects. This is too low level. But I'm paying the price with making these decisions of where the home is. So, we continue: the first engine to which you have access, that's where your home project is. The home project, how do we distinguish it? It could simply have the same id as that of the user. And when the owner of the engine wants to shut down the engine? The project could be migrated to another engine to which the user has access. It could be temporarily migrated to the host engine with a seven day warning. Something tells me that preventing the owner of the engine from snooping or downloading the projects, especially the personal one, is the right choice, much like a teenager having a journal inside a house he doesn't own but still kept private. If it's not BYOE, then, there could be some privacy? Honestly, am not sure yet. But it could be good. The host could enforce it.
+
+4. then has access to their own personal project and can add things in it, whereas #3 can only do that in write only projects. And, if #4 has access to the host engine (create access only), they can have their personal project in the host, but the host is simply a pseudo engine thta works like a normal engine. It's just where the container lives.
+
+5. When you have one or more engines (including the admin, having the host engine), you also see them. This is only when you own the engine or have "manage" access. Then, you can go into the engine and modify things.
+
+6. Finally, the admin user can also go into the container of the host itself, which looks like a normal engine's project. You can run apps there too, like destek. There should be no restriction of doing stuff in the project of an engine, although generally it'd be better to do things in their own projects. But as long as you don't mess vibey/access, you should be fine. Wait, now I realize that if you want to do "project things" in an engine project, then the engine access file has to be a different one. Yep, it has to be vibey/engine.md, it cannot be vibey/access.md. So be it, that's the first proper justification for doing it in a separate file.
+
+Do we show a special url, a personal url, in a subdomain? Even when you don't have the chance to have an own project? I say yes. The URL changes depending on who you are. Even if you don't have a home yet, at least you have an URL. If your username is not subdomain-compatible, at least you have an uuid, and that uuid also would be what you'd have if you have your own project later, or at least it would redirect you to it. And it makes sense that it is the user id behind the scenes. This is powerful. It also makes me think about giving a loved one access to your own personal project, just in case.
+
+New TODO:
+- Make vibey-host mount the host's FS as read-only to get system files (for destek access).
+- Engine projects (this completes the picture for engines). Autocreate for existing engines, including vibey host. For host users, just update vibey/engine.md (vibey access also reads that one and updates things based on it if it's an engine project).
+- Personal/root project. Autocreate for existing users that can create projects.
+- New view:
+   - New outer view: show all items, new button, breadcrumb.
+   - Panes: full pane, right pane, left pane.
+   - Search: improve list files to take a query
+   - Both search and pane disposition should be reflected in the URL
+
+Maybe the UI shouldn't make the tile 2x the width, just 2x the height. In desktop, on hover; on mobile, on tap. Second tap, on mobile, opens.
+
+Show pivs already.
+
+Show the name at the bottom of each file, not the top, with the preview already at the top. Expansion shows more of the content, as well as space and date.
+
+Being able to preview the content before entering, for text files, is key. How the hell have we been relying on names and folders for so long?
+
 ## 2026-11-30
 
 The insight: the project starts as an undifferentiated space. You add things to it, files, or other projects. But you don't see them through a full reveal by opening them, and only like that. You can also see glimpses of them in the main view. There's no left pane. You open things and they start small, you jump into them and they become bigger, in a modal. Then you go back to the previous view. The inner view is the file itself. The outer is the files, which you can organize. You can then play with opening two modals side by side (for example, chat). the rigidity of one-file-open goes away.
