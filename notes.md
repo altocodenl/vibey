@@ -6,6 +6,8 @@ Pseudo projects:
 - Public projects
 - Personal project, when you cannot add anything to it (up to level 3).
 
+Pseudo projects have strong urls still. Even if it's a space you cannot change, it has an url.
+
 How should pseudo projects work? They are in the URL, but they don't map to a real docker project. But still, the query yields something. Personal pseudoprojects should only be seen by their own owners.
 
 Idea: make the expand-on-hover area not be the whole thing, but rather the central area of a tile.
@@ -29,6 +31,8 @@ The two common entrypoints:
 How to show the breadcrumbs?
 
 Work on the expansion of a file into panes, keep the background there. The real inner view is just the pane with the content.
+
+It's going to blow my mind to have pictures, docs and *emails* (with attachments) in the same place, searchable by name and by content. And have AI chat there, and also chat with others in one place. It would all come together in a single fabric. Oh, and apps.
 
 ## 2026-12-01
 
