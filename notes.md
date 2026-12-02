@@ -1,5 +1,35 @@
 # Vibey development notes
 
+## 2026-12-02
+
+Pseudo projects:
+- Public projects
+- Personal project, when you cannot add anything to it (up to level 3).
+
+How should pseudo projects work? They are in the URL, but they don't map to a real docker project. But still, the query yields something. Personal pseudoprojects should only be seen by their own owners.
+
+Idea: make the expand-on-hover area not be the whole thing, but rather the central area of a tile.
+
+Names at the top or at the bottom of things?
+
+Perhaps tiles should look different in shape, depending on what they type of the file is.
+
+Descriptions suck, just show me a bit of the content.
+
+Tags are not searchable, in the sense of being displayed like folders. And tags don't anchor a file into a path. Also, they don't hide things until you search for them, while folders do, though that is a convention, and we could potentially stuff files inside tags. but nested doesn't work.
+
+This view needs to be tackled step wise, as a set of differentiations.
+
+I can use an unlisted view to test this against existing projects, even in prod.
+
+The two common entrypoints:
+- A public project (or shared project) where you come in.
+- A new almost blank project with main.md.
+
+How to show the breadcrumbs?
+
+Work on the expansion of a file into panes, keep the background there. The real inner view is just the pane with the content.
+
 ## 2026-12-01
 
 Six modes:
@@ -44,6 +74,10 @@ Show pivs already.
 Show the name at the bottom of each file, not the top, with the preview already at the top. Expansion shows more of the content, as well as space and date.
 
 Being able to preview the content before entering, for text files, is key. How the hell have we been relying on names and folders for so long?
+
+Maybe the tiles should be of irregular sizes, to accomodate for the content.
+
+Wow, we could see updates live in the tiles, you could see the activity happening from your home, perhaps by just showing the last part of the file, rather than the first, or perhaps both. Think of chats.
 
 ## 2026-11-30
 
