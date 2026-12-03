@@ -1,5 +1,49 @@
 # Vibey development notes
 
+## 2026-12-03
+
+search for within a file: @content:...
+
+search also across projects!
+
+the grid, it's all a grid with panes on top. that's it. it feels matrix like.
+
+chats should be 2x as wide! Immediately recognizable.
+
+vibey's view as an aperiodic grid.
+
+The concept of everything is a file (or almost, with engines and projects and folders as pseudo files) is liberating. For contrast, go open sharepoint or the google cloud console.
+
+The only thing I like about this new view is the left bar. It looks right. The rest, not quite.
+
+- On the top of everything, the "where I am" (location bar): breadcrumbs. House with pine -> <project name> -> <folder (if you're in a specific folder)>
+- Search must go at the top, not at the bottom. Just below the location bar.
+- The + to create should always be visible. Next to the search, probably. Away from the grid. Into what it expands? A modal, probably.
+- What if this is too busy, and we can have one column in mobile, and two on desktop? Each column would show name & metadata on the left, and on the right the actual content.
+
+Claude made the way to switch to a folder to be the search bar. But am not convinced, what about the URL? Unless the search bar is reflected in the URL, which it should. But still, the location has to be specified by more than just match of name. URL structure:
+
+- Topmost of the project (be it home, public, whatever; also engines are projects, so they have their own domain): /#/p
+- Inside a folder: /#/p/<folder>
+- Inside nested folder: /#/p/<folder>/<folder2>
+- After this chunk, comes the optional chunk for search: /#/s/<escaped search terms>
+- After this optional chunk, comes the optional chunk for what's being shown:
+   - /#/lp/<filepath> (for left pane, fibonacci 2/3)
+   - /#/rp/<filepath> (for right pane, fibonacci 1/3)
+   - /#/fp/<filepath> (for full pane)
+
+- Add a left/right pair of chevrons to navigate to the prev/next file
+- Icons on the open pane should be: shift to right (or left pane), shift to full (only when not full), close is fine, then take the top icons of the existing right pane.
+
+A great idea by claude, just done by it: leave the list of files on the space not covered by panes (this can only be for desktop).
+
+The panes work! It's blowing my mind. Most of what works I didn't think of, it is emergent. It looks like utter hell in the details (it also performs very badly), but in the general, it works! No more looking at the dataspace through a keyhole. You can preview the content. You can just see and click through.
+
+TODO normal:
+- Upload to folder when you put a name on the modal and you're uploading either files or a folder.
+
+"La semilla crece donde el sol la deposita."
+
 ## 2026-12-02
 
 Pseudo projects:
