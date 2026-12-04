@@ -2,7 +2,7 @@ FROM node:24.22.1-alpine
 
 ENV TZ=UTC
 
-RUN apk add --no-cache redis bash docker-cli iptables openssh-client
+RUN apk add --no-cache redis bash curl docker-cli findutils git iptables openssh-client python3 ripgrep sudo util-linux
 
 RUN apk add --no-cache --virtual .build-deps build-base curl\
  && mkdir /tmp/mon && cd /tmp/mon \
@@ -10,6 +10,10 @@ RUN apk add --no-cache --virtual .build-deps build-base curl\
  && make install \
  && rm -rf /tmp/mon \
  && apk del .build-deps
+
+RUN npm install -g @openai/codex@0.159.0 @anthropic-ai/claude-code@2.1.284
+
+RUN adduser -D -h /home/vibey vibey
 
 WORKDIR /app
 
@@ -20,4 +24,4 @@ COPY agent.js server.js cell.js prompt.md client.js test.js Dockerfile.vibey-pro
 COPY icon ./icon
 COPY config.4tx secret.4tx* ./
 
-CMD ["sh", "-c", "redis-server --daemonize yes --dir /app/data --appendonly yes && exec mon -p /tmp/mon.pid 'node server.js' --log /tmp/vibey.log"]
+CMD ["sh", "-c", "rm -f /run/crond.reboot; crond; redis-server --daemonize yes --dir /app/data --appendonly yes && exec mon -p /tmp/mon.pid 'node server.js' --log /tmp/vibey.log"]

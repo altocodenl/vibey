@@ -262,9 +262,13 @@ if (mode === 'server') {
             dale.go ([['get', '/f/main.md'], ['get', '/project'], ['get', '/project/recent'], ['post', '/project/run']], function (route) {
                return {tag: 'Project route on host: ' + route.join (' '), method: route [0], host: new URL (CONFIG.baseURL).hostname, path: route [1], body: route [0] === 'post' ? {command: 'true'} : '', code: 404};
             }),
-            dale.go ([['get', '/projects'], ['get', '/auth/list'], ['post', '/auth/login']], function (route) {
+            dale.go ([['get', '/engines'], ['get', '/auth/list'], ['post', '/auth/login']], function (route) {
                return {tag: 'Host route on subdomain: ' + route.join (' '), method: route [0], host: 'anything.' + new URL (CONFIG.baseURL).hostname, path: route [1], body: route [0] === 'post' ? {email: 'hello@example.com'} : '', code: 404};
             }),
+            {tag: 'Public pseudo project lists', method: 'get', host: 'public.' + new URL (CONFIG.baseURL).hostname, path: '/project', code: 200, apres: function (s, rq, rs) {
+               return assert (['pseudo', rs.body.project, {id: 'public', pseudo: true}, teishi.test.equal]);
+            }},
+            {tag: 'Public pseudo project rejects project routes', method: 'post', host: 'public.' + new URL (CONFIG.baseURL).hostname, path: '/project/run', body: {command: 'true'}, code: 403},
             {tag: 'App path on subdomain without port', method: 'get', host: 'anything.' + new URL (CONFIG.baseURL).hostname, path: '/p/3000/', code: 404},
             ['Reject dots in asset path', 'get', '/assets/normalize.css/../normalize.css/normalize.css', 400],
             ['Missing asset', 'get', '/assets/nothing.css', 404],
@@ -326,7 +330,7 @@ if (mode === 'server') {
          };
 
          var authSettings = [
-            dale.go ([{}, {vi: true}, {vi: false}, {pinned: []}, {pinned: ['a', 'b'], vi: true}, {pinned: ['a'.repeat (9996)]}, {}], function (settings, index) {
+            dale.go ([{}, {vi: true}, {vi: false}, {}], function (settings, index) {
                return [
                   ['Set settings #' + index, 'put', '/auth/user', {settings}, 200, assertBody ({settings})],
                   ['Read settings #' + index, 'get', '/auth/user', 200, function (s, rq, rs) {
@@ -351,12 +355,7 @@ if (mode === 'server') {
                {settings: {vi: 'false'}},
                {settings: {vi: []}},
                {settings: {vi: {}}},
-               {settings: {pinned: null}},
-               {settings: {pinned: 'a'}},
-               {settings: {pinned: {}}},
-               {settings: {pinned: [1]}},
-               {settings: {pinned: ['a', null]}},
-               {settings: {pinned: ['a'.repeat (9997)]}},
+               {settings: {pinned: []}},
             ], function (body, index) {
                return ['Reject invalid settings #' + index, 'put', '/auth/user', body, 400];
             }),
@@ -873,6 +872,29 @@ if (mode === 'server') {
             ];
          }
 
+         // Runs `check` on the tiles of the current user's personal project, then returns to the previous session and project.
+         var listProjects = function (tag, check) {
+            if (! CONFIG.cloud) return [];
+            return [
+               ['Find home for ' + tag, 'get', '/auth/user', 200, function (s, rq, rs) {
+                  s.home = rs.body.id;
+                  s.away = {cookie: s.headers.cookie, projectCsrf: s.projectCsrf, projectSubdomain: s.projectSubdomain};
+                  return true;
+               }],
+               projectLogin ('home for ' + tag, 'home'),
+               {tag: tag, method: 'get', host: projectHost, path: '/project', code: 200, apres: function (s, rq, rs) {
+                  rs.body = rs.body.projects;
+                  return check (s, rq, rs);
+               }},
+               ['Leave home after ' + tag, 'get', '/', 200, function (s) {
+                  s.headers.cookie = s.away.cookie;
+                  s.projectCsrf = s.away.projectCsrf;
+                  s.projectSubdomain = s.away.projectSubdomain;
+                  return true;
+               }],
+            ];
+         }
+
          var cronCurl = function (command, offset = -10800) {
             return "d=$(date -d @$(($(date +%s) + " + offset + ")) +%Y%m%d) && { e=$(curl -sSf -o /dev/null -H 'content-type: application/json' -H 'x-token: TOKEN' --data-binary '{\"body\":" + JSON.stringify (command) + ",\"file\":\"vibey/cron-'$d'.chat.md\",\"to\":\"shell\"}' " + new URL (CONFIG.baseURL).protocol + '//PROJECT.' + new URL (CONFIG.baseURL).host + "/project/message 2>&1) || { i=$(cat /proc/sys/kernel/random/uuid); printf '\\nəəə head %s\\nfrom cron\\nid %s\\nt %s\\nto all\\nəəə body %s\\nCould not send %s to the host: %s' \"$i\" \"$i\" \"$(date -u +%Y-%m-%dT%H:%M:%S.000Z)\" \"$i\" '" + command + "' \"$e\" >> \"/project/vibey/cron-$d.chat.md\"; }; }";
          }
@@ -943,7 +965,119 @@ if (mode === 'server') {
                   return true;
                }],
             ] : [],
-            ['List projects before creation', 'get', '/projects', 200, assertBody ([])],
+            ['Reject reserved username', 'put', '/auth/user', {username: 'public'}, 409, assertBody ({error: 'Username already taken'})],
+
+            // *** PERSONAL PSEUDO PROJECT ***
+
+            CONFIG.cloud ? [
+               ['Find personal pseudo project', 'get', '/auth/user', 200, function (s, rq, rs) {
+                  s.pseudoUserId = rs.body.id;
+                  s.pseudoSubdomain = rs.body.username;
+                  s.beforePseudo = {cookie: s.headers.cookie, projectCsrf: s.projectCsrf, projectSubdomain: s.projectSubdomain};
+                  return assert (['engines', rs.body.engines, [], teishi.test.equal]);
+               }],
+               useProject ('pseudoSubdomain'),
+               ['Anonymous cannot list a personal pseudo project', 'get', '/project', 404, {cookie: ''}],
+               projectLogin ('personal pseudo project', 'pseudoSubdomain'),
+               ['Personal pseudo project lists tiles', 'get', '/project', 200, function (s, rq, rs) {
+                  return assert ([
+                     ['project', rs.body.project, {id: s.pseudoUserId, pseudo: true}, teishi.test.equal],
+                     ['files', rs.body.files, [], teishi.test.equal],
+                     ['projects', rs.body.projects, 'array'],
+                  ]);
+               }],
+               ['Personal pseudo project rejects file reads', 'get', '/f/main.md', 403],
+               ['Personal pseudo project rejects project routes', 'post', '/project/run', {command: 'true'}, 403],
+               {tag: 'List engines on own personal pseudo project', method: 'get', host: projectHost, path: '/engines', code: 200},
+               {tag: 'Create project from own personal pseudo project', method: 'post', host: projectHost, path: '/project', headers: function (s) {return {'x-csrf': s.projectCsrf}}, body: {name: 'from home'}, code: 200, apres: function (s, rq, rs) {
+                  s.fromHomeProjectId = rs.body.id;
+                  return true;
+               }},
+               {tag: 'Delete project from own personal pseudo project', method: 'delete', host: projectHost, path: function (s) {return '/project/' + s.fromHomeProjectId}, headers: function (s) {return {'x-csrf': s.projectCsrf}}, code: 200},
+               {tag: 'Public pseudo project rejects home routes', method: 'get', host: 'public.' + new URL (CONFIG.baseURL).hostname, path: '/engines', code: 404},
+               ['Leave personal pseudo project', 'get', '/', 200, function (s) {
+                  s.headers.cookie = s.beforePseudo.cookie;
+                  s.projectCsrf = s.beforePseudo.projectCsrf;
+                  s.projectSubdomain = s.beforePseudo.projectSubdomain;
+                  return true;
+               }],
+            ] : [],
+
+            // *** PERSONAL PROJECT ***
+
+            CONFIG.cloud ? [
+               ['Add personal project user to host emails', 'get', '/', 200, function (s, rq, rs, next) {
+                  s.mainSession = {cookie: s.headers.cookie, csrf: s.headers ['x-csrf']};
+                  redis ([
+                     ['sadd', 'hostEmails', 'home@example.com'],
+                     ['del', 'rateLimit:login:home@example.com'],
+                  ]).then (function () {next (null, rs)}, next);
+               }],
+               hostLogin ('personal project user', 'home@example.com'),
+               ['Get user creates personal project', 'get', '/auth/user', 200, function (s, rq, rs, next) {
+                  s.homeUserId = rs.body.id;
+                  s.homeUsername = rs.body.username;
+                  redis ([
+                     ['hgetall', 'project:' + rs.body.id],
+                     ['smembers', 'owner:' + rs.body.id],
+                  ]).then (function ([project, owned]) {
+                     if (! assert ([
+                        ['project', project, 'object'],
+                        function () {return [
+                           ['name', project.name, 'home', teishi.test.equal],
+                           ['owner', project.owner, rs.body.id, teishi.test.equal],
+                           ['engine', project.engine, undefined, teishi.test.equal],
+                        ]},
+                        ['owned projects', dale.fil (owned, undefined, function (key) {
+                           if (/^project:/.test (key)) return key;
+                        }), ['project:' + rs.body.id], teishi.test.equal],
+                     ])) return next (new Error (validationError));
+                     next (null, rs);
+                  }, next);
+               }],
+               projectLogin ('personal project', 'homeUserId'),
+               {tag: 'Redirect personal project UUID to username', method: 'get', host: projectHost, path: '/', code: 302, apres: function (s, rq, rs) {
+                  var base = new URL (CONFIG.baseURL);
+                  return assert (['location', rs.headers.location, base.protocol + '//' + s.homeUsername + '.' + base.host + '/', teishi.test.equal]);
+               }},
+               {tag: 'List engines on own personal project', method: 'get', host: projectHost, path: '/engines', code: 200},
+               {tag: 'Another user\'s personal pseudo project is hidden', method: 'get', host: function (s) {return s.pseudoSubdomain + '.' + new URL (CONFIG.baseURL).hostname}, path: '/project', code: 404},
+               {tag: 'Home routes on another user\'s personal pseudo project', method: 'get', host: function (s) {return s.pseudoSubdomain + '.' + new URL (CONFIG.baseURL).hostname}, path: '/engines', code: 404},
+               ['Personal project serves its files and tiles', 'get', '/project', 200, function (s, rq, rs) {
+                  return assert ([
+                     ['id', rs.body.project.id, s.homeUserId, teishi.test.equal],
+                     ['name', rs.body.project.name, 'home', teishi.test.equal],
+                     ['files', dale.go (rs.body.files, function (f) {return f.name}), ['main.md'], teishi.test.equal],
+                     ['projects', rs.body.projects, 'array'],
+                     function () {return ['personal project not in tiles', !! dale.stop (rs.body.projects, true, function (p) {return p.id === s.homeUserId}), false, teishi.test.equal]},
+                  ]);
+               }],
+               ['Personal project has main.md', 'post', '/project/run', {command: 'cat /project/main.md', read: true}, 200, assertBody ({stdout: '# home\n\n'})],
+               ['Personal project has one commit', 'post', '/project/run', {command: 'git rev-list --count HEAD', read: true}, 200, assertBody ({stdout: '1\n'})],
+               ['Get user again', 'get', '/auth/user', 200],
+               ['Get user does not recreate personal project', 'post', '/project/run', {command: 'git rev-list --count HEAD', read: true}, 200, assertBody ({stdout: '1\n'})],
+               ['Reject personal project rename', 'put', '/project', function (s) {return {id: s.homeUserId, name: 'renamed'}}, 403, assertBody ({error: 'The personal project cannot be renamed'})],
+               ['Create project named home', 'post', '/project', {name: 'home'}, 200, function (s, rq, rs) {
+                  s.homeNamedProjectId = rs.body.id;
+                  return true;
+               }],
+               ['Delete project named home', 'delete', function (s) {return '/project/' + s.homeNamedProjectId}, 200],
+               ['Delete personal project user', 'post', '/auth/delete', {}, 200],
+               ['Account deletion removes personal project', 'get', '/', 200, function (s, rq, rs, next) {
+                  redis ([
+                     ['exists', 'project:' + s.homeUserId],
+                     ['srem', 'hostEmails', 'home@example.com'],
+                  ]).then (function ([exists]) {
+                     s.headers.cookie = s.mainSession.cookie;
+                     s.headers ['x-csrf'] = s.mainSession.csrf;
+                     s.projectCsrf = undefined;
+                     s.projectSubdomain = undefined;
+                     next (assert (['project exists', exists, 0, teishi.test.equal]) ? null : new Error (validationError), rs);
+                  }, next);
+               }],
+            ] : [],
+
+            listProjects ('List projects before creation', assertBody ([])),
             ['Create project without a name', 'post', '/project', {}, 400, assertBody ({error: 'name should have as type string but instead is undefined with type undefined'})],
             ['Create project with a short name', 'post', '/project', {name: 'a'}, 400, assertBody ({error: 'length of name should be in range {"max":500,"min":2} but instead is 1'})],
             ['Reject 501-character project name', 'post', '/project', {name: 'A'.repeat (501)}, 400],
@@ -954,41 +1088,43 @@ if (mode === 'server') {
                s.longNameProjectId = rs.body.id;
                return assert (['subdomain', rs.body.subdomain, undefined, teishi.test.equal]);
             }],
-            ['Retain case on creation', 'get', '/projects', 200, function (s, rq, rs) {
+            listProjects ('Retain case on creation', function (s, rq, rs) {
                return assert ([
                   ['name', rs.body [0].name, 'A'.repeat (500), teishi.test.equal],
                   ['subdomain', rs.body [0].subdomain, undefined, teishi.test.equal],
                ]);
-            }],
+            }),
             ['Reject lowercase duplicate of long name', 'post', '/project', {name: 'a'.repeat (500)}, 409, assertBody ({error: 'There is already a project with that name'})],
             ['Delete long-name fixture', 'delete', function (s) {
                return '/project/' + s.longNameProjectId;
             }, 200],
             ['Create project', 'post', '/project', {name: 'el norte'}, 200, function (s, rq, rs) {
+               s.projectId = rs.body.id;
                if (! CONFIG.cloud) return true;
                return assert (['subdomain', rs.body.subdomain, /^[a-z0-9-]+--el-norte$/, teishi.test.match]);
             }],
-            ['List projects after creation', 'get', '/projects', 200, function (s, rq, rs) {
+            listProjects ('List projects after creation', function (s, rq, rs) {
                if (! assert (['length', rs.body.length, 1, teishi.test.equal])) return false;
                if (CONFIG.cloud && ! assert ([
                   ['ownerUsername', rs.body [0].ownerUsername, 'string'],
                   function () {return ['subdomain', rs.body [0].subdomain, rs.body [0].ownerUsername + '--el-norte', teishi.test.equal]},
                ])) return false;
-               s.projectId = rs.body [0].id;
                return true;
-            }],
+            }),
             ['Create a second project with the same name', 'post', '/project', {name: 'el norte'}, 409, assertBody ({error: 'There is already a project with that name'})],
             ['Reject differently cased duplicate', 'post', '/project', {name: 'EL NORTE'}, 409, assertBody ({error: 'There is already a project with that name'})],
-            ['Create a second project with another name', 'post', '/project', {name: 'second'}, 200],
-            ['List projects after second project creation', 'get', '/projects', 200, function (s, rq, rs) {
+            ['Create a second project with another name', 'post', '/project', {name: 'second'}, 200, function (s, rq, rs) {
+               s.secondProjectId = rs.body.id;
+               return true;
+            }],
+            listProjects ('List projects after second project creation', function (s, rq, rs) {
                if (! assert (['length', rs.body.length, 2, teishi.test.equal])) return false;
                if (new Date (rs.body [0].last) < new Date (rs.body [1].last)) {
                   validationError = 'Last project should come first';
                   return false;
                }
-               s.secondProjectId = rs.body [0].id;
                return true;
-            }],
+            }),
             ['Rename project', 'put', '/project', {name: 'el norte'}, 400, assertBody ({error: 'id should have as type string but instead is undefined with type undefined'})],
             ['Rename nonexistent project', 'put', '/project', {id: 'nonexistent', name: 'whatever'}, 404],
             ['Rename project (noop)', 'put', '/project', function (s) {return {id: s.projectId, name: 'el norte'}}, 200],
@@ -1007,12 +1143,12 @@ if (mode === 'server') {
                         name,
                      };
                   }, 200],
-                  ['Read renamed project', 'get', '/projects', 200, function (s, rq, rs) {
+                  listProjects ('Read renamed project', function (s, rq, rs) {
                      var project = dale.stopNot (rs.body, undefined, function (project) {
                         if (project.id === s.projectId) return project;
                      });
                      return assert (['name', project.name, name, teishi.test.equal]);
-                  }],
+                  }),
                ];
             }),
             ['Reject 501-character rename', 'put', '/project', function (s) {
@@ -1038,7 +1174,7 @@ if (mode === 'server') {
             }),
             ['Rename project with a slot', 'put', '/project', function (s) {return {id: s.projectId, name: 'el norte!', slot: 4}}, 400],
             ['Rename project', 'put', '/project', function (s) {return {id: s.projectId, name: 'el norte!'}}, 200],
-            ['List projects after rename', 'get', '/projects', 200, function (s, rq, rs) {
+            listProjects ('List projects after rename', function (s, rq, rs) {
                return assert ([
                   ['length', rs.body.length, 2, teishi.test.equal],
                   function () {return [
@@ -1046,13 +1182,16 @@ if (mode === 'server') {
                      ['project name', rs.body [0].name, 'el norte!', teishi.test.equal],
                   ]}
                ]);
-            }],
+            }),
             ['Delete nonexistent project', 'delete', '/project/nonexistent', 404],
-            ['Delete project', 'delete', function (s) {return '/project/' + s.secondProjectId}, 200],
-            ['List projects after second project deletion', 'get', '/projects', 200, function (s, rq, rs) {
+            ['Reject deleting the host project', 'delete', '/project/vibey-host', 403, assertBody ({error: 'The host project cannot be deleted'})],
+            ['Delete project', 'delete', function (s) {return '/project/' + s.secondProjectId}, 200, function (s) {
                s.projectSubdomain = s.projectId;
-               return assert (['length', rs.body.length, 1, teishi.test.equal]);
+               return true;
             }],
+            listProjects ('List projects after second project deletion', function (s, rq, rs) {
+               return assert (['length', rs.body.length, 1, teishi.test.equal]);
+            }),
 
             // *** PROJECT (SUBDOMAIN) ***
 
@@ -1457,15 +1596,15 @@ if (mode === 'server') {
             ['Run command with an extra key', 'post', '/project/run', {command: 'true', extra: true}, 400, function (s, rq, rs) {
                return assert (['error', rs.body.error, /keys of body/, teishi.test.match]);
             }],
-            ['Read project timestamp', 'get', '/projects', 200, function (s, rq, rs) {
+            listProjects ('Read project timestamp', function (s, rq, rs) {
                s.projectLast = dale.stopNot (rs.body, undefined, function (p) {if (p.id === s.projectId) return p.last});
                return assert (['last', s.projectLast, 'string']);
-            }],
+            }),
             ['Read-only command', 'post', '/project/run', {command: 'cat main.md', read: true}, 200],
-            ['Read-only command keeps timestamp', 'get', '/projects', 200, function (s, rq, rs) {
+            listProjects ('Read-only command keeps timestamp', function (s, rq, rs) {
                var last = dale.stopNot (rs.body, undefined, function (p) {if (p.id === s.projectId) return p.last});
                return assert (['last', last, s.projectLast, teishi.test.equal]);
-            }],
+            }),
             ['Run a command with change and output', 'post', '/project/run', function (s) {return {command: 'echo foo > doc/another.md && cat doc/another.md'}}, 200, assertBody ({stdout: 'foo\n'})],
             waitForCommits ('List commits after command with change and output', 9, "Run 'echo foo > doc/another.md && cat doc/another.md'"),
             ['Stop project container', 'get', '/', 200, function (s, rq, rs, next) {
@@ -1610,6 +1749,14 @@ if (mode === 'server') {
             }],
             ['Read missing video', 'get', '/f/missing.mp4', 404],
             ['Write large video', 'post', '/project/run', {command: 'head -c 50000000 /dev/zero > big.mp4', read: true}, 200],
+            ['Download large video in full', 'get', '/', 200, function (s, rq, rs, next) {
+               fetch ('http://' + projectHost (s) + ':' + CONFIG.port + '/f/big.mp4', {headers: s.headers}).then (function (response) {
+                  return response.arrayBuffer ();
+               }).then (function (body) {
+                  if (! assert (['length', body.byteLength, 50000000, teishi.test.equal])) return next ('Incomplete download');
+                  next (null, rs);
+               }).catch (next);
+            }],
             ['Disconnect from video midstream', 'get', '/', 200, function (s, rq, rs, next) {
                var controller = new AbortController ();
                fetch ('http://' + projectHost (s) + ':' + CONFIG.port + '/f/big.mp4', {headers: s.headers, signal: controller.signal}).then (function (response) {
@@ -2367,12 +2514,12 @@ if (mode === 'server') {
 
             // B already existed when the grants were synced.
             accessAs ('b'),
-            ['B sees shared project', 'get', '/projects', 200, function (s, rq, rs) {
+            listProjects ('B sees shared project', function (s, rq, rs) {
                return assert ([
                   ['project ids', dale.go (rs.body, function (p) {return p.id}), [s.accessProjectId], teishi.test.equal],
                   ['read-only', rs.body [0].read, true, teishi.test.equal],
                ]);
-            }],
+            }),
             projectLogin ('B on shared project', 'accessProject'),
             ['B lists files', 'get', '/project', 200, function (s, rq, rs) {
                return assert (['outside file visible', inc (dale.go (rs.body.files, function (f) {return f.name}), 'outside.txt'), true, teishi.test.equal]);
@@ -2419,12 +2566,12 @@ if (mode === 'server') {
 
             // C signs up after being invited: verification must transfer the grant.
             accessLogin ('c'),
-            ['C sees shared project', 'get', '/projects', 200, function (s, rq, rs) {
+            listProjects ('C sees shared project', function (s, rq, rs) {
                return assert ([
                   ['project ids', dale.go (rs.body, function (p) {return p.id}), [s.accessProjectId], teishi.test.equal],
                   ['writable', rs.body [0].read, undefined, teishi.test.equal],
                ]);
-            }],
+            }),
             projectLogin ('C on shared project', 'accessProject'),
             accessWrite ('outside.txt', 'written by C', 200),
             ['C edits file', 'post', '/project/edit', function (s) {
@@ -2618,9 +2765,9 @@ if (mode === 'server') {
             ['Origin unaffected by cross-project command', 'get', accessFile ('cross.txt'), 404],
             ['Origin has self-targeted output', 'get', accessFile ('self.txt'), 200, assertBody ('self')],
             accessAs ('b'),
-            ['B sees target after cross-project sync', 'get', '/projects', 200, function (s, rq, rs) {
+            listProjects ('B sees target after cross-project sync', function (s, rq, rs) {
                return assert (['includes target', inc (dale.go (rs.body, function (p) {return p.id}), s.accessTargetId), true, teishi.test.equal]);
-            }],
+            }),
             useSession ('A on target project'),
             ['A revokes project grant without syncing', 'post', '/project/write', function (s) {
                return {path: 'vibey/access.md', content: 'access-b@example.com read\n'};
@@ -2665,29 +2812,29 @@ if (mode === 'server') {
                   }],
                ];
             }),
-            ['A sees own public projects unflagged', 'get', '/projects', 200, function (s, rq, rs) {
+            listProjects ('A sees own public projects unflagged', function (s, rq, rs) {
                var full = dale.stopNot (rs.body, undefined, function (p) {if (p.id === s.publicFullId) return p});
                var partial = dale.stopNot (rs.body, undefined, function (p) {if (p.id === s.publicPartialId) return p});
                return assert ([
                   ['full public', full.public, undefined, teishi.test.equal],
                   ['partial public', partial.public, undefined, teishi.test.equal],
                ]);
-            }],
+            }),
             ['Switch to anonymous', 'get', '/', 200, function (s) {
                delete s.headers.cookie;
                delete s.headers ['x-csrf'];
                delete s.projectCsrf;
                return true;
             }],
-            ['Anonymous lists only listed public projects', 'get', '/projects', 200, function (s, rq, rs) {
-               var listed = dale.fil (rs.body, undefined, function (p) {
+            {tag: 'Anonymous lists only listed public projects', method: 'get', host: 'public.' + new URL (CONFIG.baseURL).hostname, path: '/project', code: 200, apres: function (s, rq, rs) {
+               var listed = dale.fil (rs.body.projects, undefined, function (p) {
                   if (p.id === s.publicFullId || p.id === s.publicPartialId) return p;
                });
                return assert ([
                   ['only full listed', dale.go (listed, function (p) {return p.id}), [s.publicFullId], teishi.test.equal],
                   ['public', listed [0].public, true, teishi.test.equal],
                ]);
-            }],
+            }},
             useProject ('publicFull'),
             {
                tag: 'Anonymous user on public project tries optional project login',
@@ -2781,7 +2928,7 @@ if (mode === 'server') {
                   ['sessionCode', location.searchParams.get ('sessionCode'), /^[a-f0-9]{64}$/, teishi.test.match],
                ]);
             }],
-            ['B sees only listed public projects', 'get', '/projects', 200, function (s, rq, rs) {
+            listProjects ('B sees only listed public projects', function (s, rq, rs) {
                var listed = dale.fil (rs.body, undefined, function (p) {
                   if (p.id === s.publicFullId || p.id === s.publicPartialId) return p;
                });
@@ -2789,7 +2936,7 @@ if (mode === 'server') {
                   ['only full listed', dale.go (listed, function (p) {return p.id}), [s.publicFullId], teishi.test.equal],
                   ['public', listed [0].public, true, teishi.test.equal],
                ]);
-            }],
+            }),
             projectLogin ('B on publicFull', 'publicFull'),
             ['B reads full public project file', 'get', '/f/notes.md?raw=1', 200, assertBody ('Notes')],
             ['B cannot read access.md on public project', 'get', '/f/vibey/access.md', 404],
@@ -3011,19 +3158,19 @@ if (mode === 'server') {
             accessWrite ('vibey/access.md', 'access-c@example.com write chat/\n', 200),
             accessSync,
             useSession ('B on shared project'),
-            ['B no longer sees revoked project', 'get', '/projects', 200, assertBody ([])],
+            listProjects ('B no longer sees revoked project', assertBody ([])),
             ['B cannot list revoked project files', 'get', '/project', 404],
             ['B cannot read revoked file', 'get', accessFile ('chat/inside.txt'), 404],
             accessAs ('a'),
             ['Delete A while C still has access', 'post', '/auth/delete', {}, 200],
             accessAs ('c'),
-            ['C no longer sees project', 'get', '/projects', 200, assertBody ([])],
+            listProjects ('C no longer sees project', assertBody ([])),
             useSession ('C on shared project'),
             ['C cannot list deleted owner\'s project', 'get', '/project', 404],
             accessAs ('c'),
             ['Delete C', 'post', '/auth/delete', {}, 200],
             accessAs ('b'),
-            ['B no longer sees project', 'get', '/projects', 200, assertBody ([])],
+            listProjects ('B no longer sees project', assertBody ([])),
             ['Delete B', 'post', '/auth/delete', {}, 200],
          ] : [];
 
@@ -3099,6 +3246,13 @@ if (mode === 'server') {
                return assert (['unreachable engine', dale.stop (rs.body, true, function (engine) {return engine.name === 'unreachable'}), false, teishi.test.equal]);
             }, CONFIG.cloud ? adminHeaders : {}],
             seedEngine ('a'),
+            CONFIG.cloud ? ['Seed personal project for engine user a', 'get', '/', 200, function (s, rq, rs, next) {
+               var id = s.engineUsers.a.id;
+               redis ([
+                  ['hmset', 'project:' + id, {created: new Date ().toISOString (), id: id, last: new Date ().toISOString (), name: 'home', owner: id}],
+                  ['sadd', 'owner:' + id, 'project:' + id],
+               ]).then (function () {next (null, rs)}, next);
+            }] : [],
             CONFIG.cloud ? seedEngine ('b') : [],
             ['List engines', 'get', '/engines', 200, function (s, rq, rs) {
                var engine = findEngine (rs.body, 'test-engine-a');
@@ -3148,10 +3302,10 @@ if (mode === 'server') {
                s.hostEngineProjectId = rs.body.id;
                return true;
             }],
-            ['Project on explicit host keeps its engine', 'get', '/projects', 200, function (s, rq, rs) {
+            listProjects ('Project on explicit host keeps its engine', function (s, rq, rs) {
                var match = dale.stopNot (rs.body, undefined, function (p) {if (p.id === s.hostEngineProjectId) return p});
                return assert (['engine', match.engine, 'host', teishi.test.equal]);
-            }],
+            }),
             ['Delete project on explicit host', 'delete', function (s) {return '/project/' + s.hostEngineProjectId}, 200],
             ['Seed project on engine', 'get', '/', 200, function (s, rq, rs, next) {
                redis ([
@@ -3209,6 +3363,7 @@ if (mode === 'server') {
                   tag: error.request.tag,
                   validationError,
                };
+               else if (error instanceof Error) error = {error: error.message};
             }
 
             cb (error ? error : undefined, dale.go (rdata, function (v) {

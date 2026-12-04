@@ -360,6 +360,11 @@ var setUsername = async function (id, value, generate) {
          ? candidates.length ? candidates.shift () : fallback + '-' + (++number)
          : value;
 
+      if (inc (['public', 'vibey-host'], username)) {
+         if (! generate) return 0;
+         continue;
+      }
+
       var result = await redis ('eval', `
          local user = KEYS[1]
          local id, name = ARGV[1], ARGV[2]
@@ -431,6 +436,7 @@ project.agentRun = function (id, command, options, docker) {
    }
    clearTimeout (agent.idle);
    var runId = agent.next++, output = {}, done;
+   var owed = {stderr: 0, stdout: 0};
    var send = function (kind, payload, callback) {
       payload = Buffer.from (payload || '');
       var head = Buffer.alloc (9);
@@ -466,17 +472,23 @@ project.agentRun = function (id, command, options, docker) {
    var deliver = function (k, chunk) {
       proc [k].emit ('data', chunk);
       var target = options [k];
-      var credit = function () {
-         if (! done) send ('c', JSON.stringify ({bytes: chunk.length}));
-      };
       if (type (target) === 'object' && type (target.write) === 'function') {
-         if (target.write (chunk)) credit ();
-         else target.once ('drain', credit);
+         var waiting = owed [k] > 0;
+         owed [k] += chunk.length;
+         if (waiting) return target.write (chunk);
+         if (target.write (chunk)) return credit (k);
+         target.once ('drain', function () {credit (k)});
          return;
       }
       if (type (target) === 'function') target (decoders [k].write (chunk));
       else (output [k] = output [k] || []).push (chunk);
-      credit ();
+      owed [k] += chunk.length;
+      credit (k);
+   };
+   var credit = function (k) {
+      var bytes = owed [k];
+      owed [k] = 0;
+      if (! done && bytes) send ('c', JSON.stringify ({bytes: bytes}));
    };
 
    return new Promise (function (resolve, reject) {
@@ -758,7 +770,7 @@ project.cron = async function (proj, boot) {
 }
 
 project.run = async function (proj, command, options) {
-   var id = 'vibey-project-' + proj.id;
+   var id = proj.id === 'vibey-host' ? 'vibey-host' : 'vibey-project-' + proj.id;
    if (type (command) === 'array') command = command.join (' ');
    var remote = await project.remote (proj);
    var docker = remote.command;
@@ -766,7 +778,7 @@ project.run = async function (proj, command, options) {
    try {
       var result = await project.agentRun (id, ['sh', '-c', command], {... options, 'catch': true}, docker);
       if (result.error && result.error.error === 'AgentExited' && result.error.stderr.match (/^Error response from daemon: (?:container .+ is not running|No such container)/)) {
-         if (! await redis ('exists', 'project:' + proj.id)) return result;
+         if (proj.id === 'vibey-host' || ! await redis ('exists', 'project:' + proj.id)) return result;
          if (proj.engine && proj.engine !== 'host') await run (... docker, 'network', 'create', '-o', 'com.docker.network.bridge.enable_icc=false', 'vibey-projects', {catch: true});
          var recreate = await run (... docker, 'run', '--init', '--restart', 'unless-stopped', '--network', 'vibey-projects', '-v', id + ':/project', '--name', id, '-d', 'vibey-project', {catch: true});
          if (proj.engine && proj.engine !== 'host' && recreate.code && /Unable to find image 'vibey-project:/.test (recreate.stderr)) {
@@ -948,6 +960,17 @@ project.cleanup = async function () {
 }
 
 project.wake = async function () {
+   if (! CONFIG.cloud && await redis ('hsetnx', 'user:local', 'id', 'local')) await setUsername ('local', 'local');
+   var [adminId, hostOwner] = await redis ([
+      CONFIG.cloud ? ['get',  'email:' + CONFIG.admin] : ['echo', 'local'],
+      ['hget', 'project:vibey-host', 'owner'],
+   ]);
+   if (adminId && hostOwner !== adminId) await redis ([
+      hostOwner ? ['srem', 'owner:' + hostOwner, 'project:vibey-host'] : [],
+      ['hmset', 'project:vibey-host', {created: now (), id: 'vibey-host', last: now (), name: 'vibey-host', owner: adminId}],
+      ['sadd',  'owner:' + adminId, 'project:vibey-host'],
+   ]);
+   await project.run ({id: 'vibey-host'}, '[ -d /project/.git ] || (git config --global init.defaultBranch main && git -C /project init && git -C /project config user.name vibey && git -C /project config user.email vibey@local)', {catch: true});
    var engines = ['host'].concat (dale.go (await redis ('keys', 'engine:*'), function (key) {return key.slice ('engine:'.length)}));
    await dale.async (engines, async function (engine) {
       var remote = await project.remote ({engine});
@@ -1212,16 +1235,27 @@ var routes = [
          }
          var projectSubdomain = appMatch ? appMatch [2] : rq.subdomain;
 
-         if (validUuid.test (projectSubdomain)) {
+         if (projectSubdomain === 'public') rq.pseudo = 'public';
+         else if (validUuid.test (projectSubdomain) || projectSubdomain === 'vibey-host') {
             var project = await redis ('hgetall', 'project:' + projectSubdomain);
             var owner = project ? await redis ('hgetall', 'user:' + project.owner) : undefined;
             if (project && ! owner && ! CONFIG.cloud) owner = {};
             if (owner) {
                rq.project = project;
                rq.projectId = projectSubdomain;
-               var readableSubdomain = owner.username + '--' + slug (project.name);
-               if (owner.username && readableSubdomain.match (/^[a-z0-9][a-z0-9\-]{0,54}[a-z0-9]$/)) rq.projectRedirect = readableSubdomain;
+               var readableSubdomain = owner.username + (project.id === project.owner ? '' : '--' + slug (project.name));
+               if (projectSubdomain !== 'vibey-host' && owner.username && readableSubdomain.match (/^[a-z0-9][a-z0-9\-]{0,54}[a-z0-9]$/)) rq.projectRedirect = readableSubdomain;
             }
+            else if (! project && await redis ('exists', 'user:' + projectSubdomain)) rq.pseudo = projectSubdomain;
+         }
+         else if (! projectSubdomain.includes ('--')) {
+            var ownerId = await redis ('get', 'username:' + projectSubdomain);
+            var project = ownerId ? await redis ('hgetall', 'project:' + ownerId) : undefined;
+            if (project) {
+               rq.project = project;
+               rq.projectId = ownerId;
+            }
+            else if (ownerId) rq.pseudo = ownerId;
          }
          else {
             var subdomain = projectSubdomain.split ('--');
@@ -1366,11 +1400,10 @@ var routes = [
          ... staticRoutes,
          // Auth
          ['post', '/auth/login'],
-         rq.projectId ? ['get', '/auth/user'] : [], // This one is public only for projects
+         rq.projectId || rq.pseudo ? ['get', '/auth/user'] : [], // This one is public only for projects
          ['get', /^\/auth\/verify\//],
          ['get', /^\/auth\/project\//],
          // Project (all of these are semi-public endpoints, access is checked by the endpoints themselves)
-         ['get', '/projects'],
          ['get', '/project'],
          ['get', /^\/f\/.+/],
          ['get', /^\/project\/message\/.+/],
@@ -1379,7 +1412,9 @@ var routes = [
 
       if (! rq.appPort && rq.url.match (/^\/p\//)) return reply (rs, 404);
       if (! rq.subdomain && matchRoute (projectRoutes)) return reply (rs, 404);
-      if (rq.subdomain && ! matchRoute ([... staticRoutes, ... projectRoutes, ['get', '/auth/user']])) return reply (rs, 404);
+      var homeRoutes = [['get', '/engines'], ['post', '/project'], ['put', '/project'], ['delete', /^\/project\/[^/]+$/], ['post', '/subscription/request']];
+      if (rq.subdomain && ! matchRoute ([... staticRoutes, ... projectRoutes, ['get', '/auth/user'], ... (rq.user && (rq.pseudo || rq.projectId) === rq.user.id ? homeRoutes : [])])) return reply (rs, 404);
+      if (rq.pseudo && ! matchRoute ([... staticRoutes, ['get', '/auth/user'], ['get', '/project'], ... homeRoutes])) return reply (rs, 403);
 
       if (! rq.user && ! publicPath) {
          if (sessionId) return reply (rs, 403, {error: 'Invalid session'}, {'set-cookie': cicek.cookie.write (cookie (rq.projectId ? 'project' : 'host'), false, {
@@ -1400,7 +1435,7 @@ var routes = [
             ['hget', 'project:' + rq.projectId, 'owner'],
             ['sunion', 'accessTo:' + (rq.user ? rq.user.id : 'PUBLIC'), 'accessTo:PUBLIC']
          ]);
-         var allowed = owner && rq.url === '/' ?
+         var allowed = rq.pseudo ? rq.pseudo === 'public' || !! rq.user && rq.user.id === rq.pseudo : owner && rq.url === '/' ?
             owner === (rq.user && rq.user.id) || dale.stop (grants, true, function (grant) {
                var [verb, projectId] = grant.split (':');
                return projectId === rq.projectId && (verb === 'read' || verb === 'write');
@@ -1547,9 +1582,9 @@ var routes = [
 
    ['get', '/auth/user', async function (rq, rs) {
       if (! rq.user) {
-         if (! rq.projectId) return reply (rs, 403);
+         if (! rq.projectId && ! rq.pseudo) return reply (rs, 403);
          var grants = await redis ('smembers', 'accessTo:PUBLIC');
-         var isPublic = dale.stop (grants, true, function (grant) {
+         var isPublic = rq.pseudo === 'public' || dale.stop (grants, true, function (grant) {
             var [verb, projectId] = grant.split (':');
             return verb === 'read' && projectId === rq.projectId;
          });
@@ -1584,8 +1619,20 @@ var routes = [
       });
 
       var engines = dale.fil (owned, undefined, key => /^engine:/.test (key) ? key.replace (/^engine:/, '') : undefined).sort ();
+      var host = ! CONFIG.cloud || rq.user.email === CONFIG.admin || await redis ('sismember', 'hostEmails', rq.user.email);
 
-      if (! CONFIG.cloud) return reply (rs, 200, {credentials, engines: ['host'].concat (engines), mode: 'local', settings, username});
+      if (! inc (owned, 'project:' + rq.user.id) && (host || engines.length)) {
+         var home = {created: now (), id: rq.user.id, last: now (), name: 'home', owner: rq.user.id};
+         if (! host) home.engine = engines [0];
+         await redis ([
+            ['hmset', 'project:' + home.id, home],
+            ['sadd',  'owner:' + home.id, 'project:' + home.id]
+         ]);
+         await project.run (home, 'git config --global init.defaultBranch main && git -C /project init && git -C /project config user.name vibey && git -C /project config user.email vibey@local', {catch: true});
+         await project.write (home, 'main.md', '# home\n\n');
+      }
+
+      if (! CONFIG.cloud) return reply (rs, 200, {credentials, engines: ['host'].concat (engines), id: rq.user.id, mode: 'local', settings, username});
 
       reply (rs, 200, {
          admin: rq.user.email === CONFIG.admin ? true : undefined,
@@ -1594,7 +1641,7 @@ var routes = [
          credentials,
          csrf: rq.user.csrf,
          email: rq.subdomain ? undefined : rq.user.email,
-         engines: (rq.user.email === CONFIG.admin || await redis ('sismember', 'hostEmails', rq.user.email) ? ['host'] : []).concat (engines),
+         engines: (host ? ['host'] : []).concat (engines),
          id: rq.user.id,
          mode: 'cloud',
          settings,
@@ -1610,13 +1657,8 @@ var routes = [
             ['settings', rq.body.settings, ['object', 'undefined'], 'oneOf'],
             ['username', rq.body.username, ['string', 'undefined'], 'oneOf'],
             function () {return rq.body.settings === undefined ? [] : [
-               ['keys of settings', dale.keys (rq.body.settings), ['pinned', 'vi'], 'eachOf', teishi.test.equal],
-               ['settings.pinned', rq.body.settings.pinned, ['array', 'undefined'], 'oneOf'],
+               ['keys of settings', dale.keys (rq.body.settings), ['vi'], 'eachOf', teishi.test.equal],
                ['settings.vi', rq.body.settings.vi, ['boolean', 'undefined'], 'oneOf'],
-               function () {return rq.body.settings.pinned === undefined ? [] : [
-                  ['settings.pinned', rq.body.settings.pinned, 'string', 'each'],
-                  ['length of stringified settings.pinned', JSON.stringify (rq.body.settings.pinned).length, {max: 10000}, teishi.test.range],
-               ]},
             ]}
          ]}
       ])) return;
@@ -1645,8 +1687,6 @@ var routes = [
          if (/^\d+$/.test (username)) return reply (rs, 400, {error: 'Username cannot be only digits'});
 
          rq.body.username = username;
-         // Local mode has no signup flow.
-         if (! CONFIG.cloud) await redis ('hsetnx', 'user:local', 'id', 'local');
          var result = await setUsername (rq.user.id, rq.body.username);
          if (result === 0) return reply (rs, 409, {error: 'Username already taken'});
       }
@@ -1865,7 +1905,7 @@ var routes = [
       ]);
 
       await dale.async (keys, async function (key) {
-         if (! key.match (/^project:/)) return;
+         if (! key.match (/^project:/) || key === 'project:vibey-host') return;
          await project.remove (await redis ('hgetall', key) || {id: key.replace ('project:', '')});
       }, {concurrent: 5})
 
@@ -2017,36 +2057,6 @@ var routes = [
 
    // *** PROJECTS (HOST) ***
 
-   ['get', '/projects', async function (rq, rs) {
-      var userId = rq.user ? rq.user.id : 'PUBLIC';
-      var projects = rq.user ? await getForUser (userId, 'project') : [];
-      var listed = dale.obj (projects, function (project) {
-         return [project.id, project];
-      });
-      projects = projects.concat (dale.fil (await getForUser ('PUBLIC', 'project'), undefined, function (project) {
-         if (! listed [project.id]) return {...project, public: true};
-         if (! project.read) listed [project.id].read = undefined;
-      }));
-
-      var usernames = projects.length ? await redis (dale.go (projects, function (project) {
-         return ['hget', 'user:' + project.owner, 'username'];
-      })) : [];
-      dale.go (projects, function (project, k) {
-         project.ownerUsername = usernames [k] || undefined;
-         var subdomain = project.ownerUsername + '--' + project.name.toLowerCase ().replace (/-/g, '--').replace (/ /g, '-');
-         if (project.ownerUsername && subdomain.match (/^[a-z0-9][a-z0-9\-]{0,54}[a-z0-9]$/)) project.subdomain = subdomain;
-      });
-
-      reply (rs, 200, dale.go (projects.sort (function (a, b) {
-         return new Date (b.last) - new Date (a.last);
-      }), function (project) {
-         return {
-            ...project,
-            read: ! rq.user || project.read ? true : undefined,
-         }
-      }));
-   }],
-
    ['post', '/project', async function (rq, rs) {
 
       if (stop (rs, [
@@ -2069,6 +2079,7 @@ var routes = [
 
       var projects = await getForUser (rq.user.id, 'project');
       var conflict = dale.stopNot (projects, undefined, function (project) {
+         if (project.id === rq.user.id) return;
          if (project.name.toLowerCase () === rq.body.name.toLowerCase ()) return project;
       });
       if (conflict) return reply (rs, 409, {error: 'There is already a project with that name'});
@@ -2116,8 +2127,9 @@ var routes = [
          if (project.id === rq.body.id) return project;
       });
       if (! match || match.owner !== rq.user.id) return reply (rs, 404);
+      if (match.id === rq.user.id) return reply (rs, 403, {error: 'The personal project cannot be renamed'});
       var conflict = dale.stopNot (projects, undefined, function (project) {
-         if (project.id === rq.body.id) return;
+         if (project.id === rq.body.id || project.id === rq.user.id) return;
          if (project.name.toLowerCase () === rq.body.name.toLowerCase ()) return project;
       });
       if (conflict) return reply (rs, 409, {error: 'There is already a project with that name'});
@@ -2131,6 +2143,8 @@ var routes = [
    }],
 
    ['delete', '/project/:id', async function (rq, rs) {
+
+      if (rq.data.params.id === 'vibey-host') return reply (rs, 403, {error: 'The host project cannot be deleted'});
 
       var projects = await getForUser (rq.user.id, 'project');
       var match = dale.stopNot (projects, undefined, function (project) {
@@ -2156,6 +2170,39 @@ var routes = [
    ['get', '/project', async function (rq, rs) {
 
       var userId = rq.user ? rq.user.id : 'PUBLIC';
+      if (rq.pseudo && rq.pseudo !== 'public' && userId !== rq.pseudo) return reply (rs, 404);
+
+      if (rq.pseudo || rq.projectId === userId) {
+         var tileUser = rq.pseudo === 'public' ? 'PUBLIC' : userId;
+         var projects = tileUser === 'PUBLIC' ? [] : await getForUser (tileUser, 'project');
+         var listed = dale.obj (projects, function (project) {
+            return [project.id, project];
+         });
+         projects = projects.concat (dale.fil (await getForUser ('PUBLIC', 'project'), undefined, function (project) {
+            if (! listed [project.id]) return {...project, public: true};
+            if (! project.read) listed [project.id].read = undefined;
+         }));
+         projects = dale.fil (projects, undefined, function (project) {
+            if (project.id !== userId) return project;
+         }).sort (function (a, b) {
+            return new Date (b.last) - new Date (a.last);
+         });
+         var usernames = projects.length ? await redis (dale.go (projects, function (project) {
+            return ['hget', 'user:' + project.owner, 'username'];
+         })) : [];
+         projects = dale.go (projects, function (project, k) {
+            var ownerUsername = usernames [k] || undefined;
+            var subdomain = ownerUsername + (project.id === project.owner ? '' : '--' + project.name.toLowerCase ().replace (/-/g, '--').replace (/ /g, '-'));
+            return {
+               ...project,
+               ownerUsername,
+               read: tileUser === 'PUBLIC' || project.read ? true : undefined,
+               subdomain: project.id === 'vibey-host' ? 'vibey-host' : ownerUsername && subdomain.match (/^[a-z0-9][a-z0-9\-]{0,54}[a-z0-9]$/) ? subdomain : undefined,
+            };
+         });
+      }
+
+      if (rq.pseudo) return reply (rs, 200, {apps: [], files: [], project: {id: rq.pseudo, pseudo: true}, projects});
       var [[owner, name], grants] = await redis ([
          ['hmget', 'project:' + rq.projectId, 'owner', 'name'],
          ['sunion', 'accessTo:' + userId, 'accessTo:PUBLIC']
@@ -2235,7 +2282,8 @@ var routes = [
             name,
             ownerId: owner,
             subdomain: rq.subdomain !== rq.projectId ? rq.subdomain : undefined,
-         }
+         },
+         projects,
       });
    }],
 

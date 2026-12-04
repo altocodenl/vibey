@@ -1,5 +1,302 @@
 # Vibey development notes
 
+## 2026-12-04
+
+Ideas for the future:
+- Have a special type of folder you can create which is for files directly stored in backblaze. So you can store large files without having to get a server with a huge disk.
+- Autocreate thumbnails (for x.jpg, x.thumb.jpg, the same approach as .chat.md).
+
+Uses for vibey:
+1. Email
+2. Messaging
+3. Agent harness
+4. Document editing
+5. Displaying/storing media files (pictures, videos, audio)
+6. Webpage making/publishing
+7. App making/publishing
+8. Run automations/scripts.
+
+Grouping them by type:
+1. Communicate: email, messaging, agents.
+2. Make: docs, pages, apps.
+3. Keep: files of all kinds.
+4. Run: automations, apps.
+
+The core differences:
+- All in one place, accessible (web) and secure.
+- Great search (and see through).
+- Bring your own AI.
+- Open source.
+
+Search as the key: this is how agents work. Also how technical people who dive into a codebase or knowledge base work, search first, find the matches, then expand on that context.
+
+Interesting to think that the search query affects the files returned. The output of any query is a list of files, or pseudofiles (projects, folders, engines).
+
+Sequence of work:
+- Make new UI really work
+- Host engine UI + access to outer host + run destek in the host + send logs to destek
+- Personal projects & public pseudo project
+- Email
+- Engine projects & remaining engine functionality
+- Autobackup
+
+Changes to client structure:
+- content, editor (outside the store): arrays of up to two, one per pane. first is left, second is right.
+- file becomes files: one entry per pane (name, mode, actions), plus `full` and `focus` flags, each set on one entry only. full can be on either pane; the hash marks it with lf/rf instead of lp/rp.
+- fileEdits: kept as is; each entry has its file name.
+- list: `items` (the project's files) and `previews` (card text per file name).
+- search content: stays, per pane. search list: `folder` and `query` of the file grid.
+- messages, pending, sqlite: per pane, like files.
+- recent files: dropped.
+- tiles (and location) state: gone; its contents live in files and search list.
+
+Will have a single upload queue per project, to which you can append further files/folders.
+
+"Is this how you spend eternity?"
+
+Thinking in 80/20 terms is thinking in terms of looking at catalysts only.
+
+TODO new view:
+- Inner view
+   - Make full pane also cover the search and the +, but not the breadcrumb.
+   - Add # before the query and panes in the url.
+   - Modify the store
+   - Remove iframes, make the chat not indent at all (keep full width)
+   - Add a deletion button next to the plus, the filter for showing chats sonly next to the delete, running apps, and spinny on ongoing chat messages, also keyboard shortcuts to move to the next
+   - Remove old files view, old tiles view, rename the new tiles view to views.list, and make /#/f map to the new view
+- Outer view
+   - Make projects view work with the new view.
+   - Remove old view
+   - List project contents from the outer view!
+
+It blows my mind now that updates of AI to a text file, which you ask for in the right pane, appear automatically in the left pane. And that you can edit another section of the same file simultaneously.
+
+Plan for the former outer view: there's no outer view. Everything is the inner view of a project, real or pseudo, and projects are tiles.
+- Public pseudo project at `public.<base>`: hardcoded, read only, its tiles are the listed public projects. Anonymous users land there.
+- Personal project at `<username>.<base>`, or the user id if the username is not subdomain-safe:
+   - Real if `project:<userId>` exists: a normal project, shared through access.md like any other. Its files, plus tiles for public (first) and your projects (for admin, vibey-host is one of them).
+   - Autocreated for users who can create projects, i.e. whose engines list is not empty (admin and hostEmails get host; engine owners get their engines). It goes on the first one: host if available, otherwise their first owned engine.
+   - Otherwise pseudo: hardcoded, only visible to its user, tiles for public and the projects shared with you. + opens the upgrade modal.
+   - Same URL before and after getting a real one.
+- Reserve `public` and `vibey-host` as usernames.
+
+Steps:
+- Server: resolve subdomain (public / username / owner--project); pseudo projects list tiles from GET /projects and 403 on everything else.
+- Server: autocreate the real personal project (with main.md) for users who can create, in GET /auth/user.
+- Client: project tiles in views.list; the base host redirects home; the home icon in the breadcrumb goes to the personal subdomain.
+- Client: remove views.outer, views.projectList, show.public, search.project.
+- Tests for each mode.
+
+DONE:
+- Upload to folder when you put a name on the modal and you're uploading either files or a folder.
+- View by default, edit requires action (for all that goes in code mirror except .js, but html should be shown)
+- Fix error: (node:24) MaxListenersExceededWarning: Possible EventEmitter memory leak detected. 11 drain listeners added to [ServerResponse]. MaxListeners is 10. Use emitter.setMaxListeners() to increase limit
+- Move inner view to new view
+- Make vibey-host mount the host's FS as read-only to get system files (for destek access).
+- Pseudo-projects: public & personal.
+- Personal projects.
+
+Discovery: if you make vibey host like a normal project, you can simply give limited access to parts of the project. the project statistics could be public, for example. You have to be extremely careful, but it is possible.
+
+GET /project became really powerful now.
+
+Deploy checklist:
+
+```
+  Before you deploy:
+  1. Back up Redis.
+  2. In prod Redis, check that username:public and username:vibey-host are both empty.
+  3. Deploy with deploy.sh prod confirm. It needs a full rebuild anyway, because of the Dockerfile changes.
+  4. Right after it's up, run the pinned cleanup: docker exec -i vibey-host node - < utils/2026-12-04-pinned-cleanup.js
+  5. Smoke test:
+     - Logged out, you land on public.
+     - Your home project opens, and so does vibey-host.
+     - Toggling vi saves
+     - Edits in the left and right panes land in the right files
+     - A long command output streams fully
+```
+
+TODO
+   - migration
+      - personal blog
+      - altocode home
+      - github repos
+      - user #2
+      - user #3
+   - demos
+      - the trip
+      - the quote
+      - the checklist
+      - the website
+   - devops
+      - simple secret vault, with authenticator included
+      - destek
+         - logs
+         - stats
+         - pings
+      - renew wildcard subdomain automatically
+   - engine
+      - engine projects
+      - show better "in progress" state for projects in a new engine (do it on engine creation)
+      - vibey/engine.md: grant others the right to create projects & open ports
+      - redirect traffic from domain: certbot, redirect single path, redirect to folder (forbid going up past the original target)
+      - provision engines
+   - access
+      - ask for consent before running AI on a project you don't own
+      - email to project
+   - project
+      - autobackup
+      - CSRF tokens to prevent CSRF attacks between projects (CSRF from outside Vibey is already mostly covered by headers): support GET /auth/user, change prompt
+   - tests: local mode, client tests
+
+list of changes:
+```
+# Server + client changes
+
+The old `client.js` (separate projects page, plus one file per project page) is replaced by a single "list" view with two panes. Home projects and pseudo-subdomains replace the projects page. `GET /projects` is merged into `GET /project`.
+
+## Redis
+
+- **Home project `project:<userId>`** (new). A hash `{created, id: <userId>, last, name: 'home', owner: <userId>}`, plus `engine: <first engine>` if the user isn't host-capable. It is added to `owner:<userId>`.
+  - It's created lazily in `GET /auth/user` when the user doesn't own it yet and is either host-capable (local mode, the admin, or in `hostEmails`) or owns at least one engine.
+  - On creation it also runs `git init` (branch `main`, user `vibey`) in `/project` and writes `main.md` (`# home`).
+  - The project id equals the owner id. Both server and client use `project.id === project.owner` to detect a home project.
+- **`project:vibey-host`** (new, seeded). `project.wake` resolves the admin id (`email:<CONFIG.admin>` in cloud, `local` in local mode) and reads the current `project:vibey-host.owner`. If they differ, it `srem`s the hash from the old owner's set, `hmset`s `{created, id, last, name: 'vibey-host', owner: adminId}` and `sadd`s it to `owner:<adminId>`.
+  - Wake then git-inits `/project` inside the `vibey-host` container if `.git` is missing.
+  - `project.run` uses container id `vibey-host` (not `vibey-project-vibey-host`) and never re-creates it if it's missing.
+  - User deletion skips `project:vibey-host` when removing the user's projects.
+- **Local mode user.** At the very start of `project.wake`, before the `vibey-host` seeding, the server runs `hsetnx user:local id local`. Only when that creates the field does it run `setUsername('local', 'local')`, which creates `username:local`. A username the user has already set is kept. `PUT /auth/user` no longer creates `user:local`.
+- **Reserved usernames.** `setUsername` refuses `public` and `vibey-host`. An explicit request returns 0; generated candidates skip them.
+- **`user:<id>.settings.pinned` removed.** It's no longer accepted by validation. `utils/2026-12-04-pinned-cleanup.js` strips it from every `user:*` settings hash.
+
+## Subdomain resolution / routing (server)
+
+| Subdomain | Resolves to |
+|---|---|
+| `public` | `rq.pseudo = 'public'` |
+| `<uuid>` with a `project:<uuid>` | That project, as before. |
+| `<uuid>` with no project but a `user:<uuid>` | `rq.pseudo = <uuid>` (the user has no home project) |
+| `vibey-host` | Same lookup as a uuid; never redirected to a readable subdomain. |
+| `<username>` (no `--`, new form) | `username:<x>` → ownerId. If `project:<ownerId>` exists, `rq.projectId = ownerId` (the home); otherwise `rq.pseudo = ownerId`. |
+| `<user>--<slug>` | Unchanged. |
+
+- **Readable redirect.** For a home project the readable subdomain is just `<username>`, not `<username>--home`.
+- **Access to pseudo subdomains.** `public` is open to everyone. `<userId>` is open only to that logged-in user.
+- **Routes allowed on a pseudo subdomain.** Static routes, `GET /auth/user`, `GET /project` and "home routes"; anything else returns 403.
+- **Home routes:** `GET /engines`, `POST /project`, `PUT /project`, `DELETE /project/:id`, `POST /subscription/request`.
+  - These are now allowed on a subdomain, but only when it's the caller's own home: `(rq.pseudo || rq.projectId) === rq.user.id`.
+  - Projects are now created, renamed and deleted from your home, not from the base host.
+- **`GET /auth/user` without a session:** now allowed on pseudo subdomains too. On `public` it treats the caller as `isPublic`.
+
+## API endpoints
+
+- **`GET /projects`: removed.** Its logic moved into `GET /project`.
+- **`GET /project`:**
+  - On a pseudo subdomain whose id isn't the caller → 404.
+  - On a pseudo subdomain → `{apps: [], files: [], project: {id: <pseudo>, pseudo: true}, projects}`.
+  - On the caller's home project → the normal response plus `projects`. On any other project, `projects` is undefined.
+  - **How `projects` is built:**
+    1. `getForUser(user)`, or `[]` on `public`.
+    2. Plus the PUBLIC projects not already listed (`public: true`). Public read clears `read` on an already-listed one, as before.
+    3. Drop the home project itself and sort by `last` desc.
+    4. Each entry gets `ownerUsername`, plus `read: true` when on `public` or when `project.read` is set.
+    5. `subdomain`: `vibey-host` for the host project; `<username>` for a home project; `<username>--<slug>` otherwise, if valid.
+- **`POST /project`:** the name-conflict check ignores the home project, so "home" is usable as a name.
+- **`PUT /project`:** renaming the home project → 403. The conflict check ignores the home project.
+- **`DELETE /project/vibey-host`:** → 403.
+- **`GET /auth/user`:** has the lazy home creation described above. `engines` is computed from the same `host` flag; the result is unchanged. In local mode the reply now includes `id: 'local'`.
+- **`PUT /auth/user`:** `settings` keys are now only `vi`; `pinned` is rejected.
+- **Agent stdout/stderr credits (`project.agentRun`).** Credits are now batched per stream through an `owed` counter. While a writable target is backpressured, later chunks are written but add to `owed` instead of each attaching their own `once('drain')`. One `c` frame with the total goes out on drain. Function and buffer targets credit immediately, as before.
+
+## Client state
+
+### Views and navigation
+- The `projects` and `files` views are replaced by a single `list` view at `#/f…`.
+- The base host only serves `login`, `settings` and `verify`. Anything else does `navigate home`, which goes to `<username | userId | 'public' if anonymous>.<baseHost>/#/f`.
+- `home` replaces `projects` as the target for back, the `b` shortcut and the login-link return.
+- Hash grammar: `#/f/<folder…>/#s/<query>/#lp|#lf|#rp|#rf/<path>`
+  - l/r = left/right pane; p/f = normal/full.
+  - `read hash` parses it into `search.list.folder`, `search.list.query`, and `files[0|1] = {name, focus?, full?}`.
+  - Focus goes to the full pane first, then a newly opened file, then the previously focused file that's still open, then the left pane.
+  - A pane whose name changed is reset (`content[i] = undefined`) and gets `read file i`.
+  - The old default-file redirect (to `main.md` or the first file) and the "file must exist" check are gone.
+- **New responders:**
+  - `go list (changes, replace)` builds the hash from current state plus changes; `replace` uses `history.replaceState`.
+  - `open file (name)` picks a pane: the full pane, else the focused pane if both are open, else a free one. Chats prefer the right pane or the side opposite an open file.
+- `navigate files/<id>/<path>` now goes to `f/#lp/<path>` and looks the project up in `list.projects`.
+- `create project` redirects to `<subdomain|id>.<baseHost>/#/f/#lp/main.md`. It previously used `window.location.host` as the base.
+
+### Store renames (single file → two panes)
+
+| Old | New |
+|---|---|
+| `projects` | `list.projects` (from `GET /project`, not `GET /projects`) |
+| `files` (the project's file list) | `list.items` |
+| `file.{name, full, mode}` | `files[i].{name, full, mode, focus}` |
+| `message.*` | `messages[i].*` |
+| `pending.*` | `pending[i].*` |
+| `sqlite.*` | `sqlite[i].*` |
+| `search.content.query` | `search.content[i].query` |
+| globals `content`, `editor` | arrays indexed by pane |
+
+- **New keys:**
+  - `project.id`.
+  - `project.pseudo` (the pseudo id or undefined).
+  - `search.list.{folder, query}`.
+  - `show.chats` (filter the list to `.chat.md` files only; it also hides project and app tiles).
+  - `list.previews[name]`: `null` while loading, `false` for binary or media, `''` on fetch failure, otherwise text.
+    - Chats keep the last 3000 chars, HTML is kept whole, everything else keeps the first 3000.
+    - Fetched for every non-image item while `view === 'list'`.
+    - Invalidated per file when its `mtime` changes on `read project`.
+- **Removed keys:** `recent.files` (recent-file tracking is gone), `show.pane`, `show.files`, `show.public`, `swipe`, `search.file`, `search.project`, `user.settings.pinned`.
+- **Removed responders:** `read projects`, `pin project`.
+
+### Data flow
+- `read hash` → if `list.items` is unset → `read project`, which sets `list.items = []` first to guard against duplicate calls → `GET /project`.
+- From the `GET /project` response, the client sets:
+  - `project.id`
+  - `project.pseudo`
+  - `list.projects`
+  - `project.name`: on a pseudo it's `'public'`, or `user.username || 'home'`.
+  - `project.ownerId`
+  - `project.read`: forced true on a pseudo.
+  - `apps`
+  - `list.items`
+- After that it runs the size-estimate `POST /project/run` only if not read-only, then `read clientExtension`. `read recentProjects` runs only if the user isn't anonymous and it's not a pseudo.
+- `change list.items` → `read hash`, replacing `change files` → `read hash`.
+- `read file` no longer runs at the end of `read project`. It's triggered per pane from `read hash`.
+- `edit project` and `remove project` now re-run `read project` (to refresh `list.projects`) instead of `read projects`.
+- The list shows, in order (none of these inside a folder or with the chats filter on):
+  1. Project tiles: a synthetic `{id: 'public'}` tile first (unless already on `public`), then `list.projects`.
+  2. `APP:<port>` tiles.
+  3. Files: grouped by folder prefix, or flat and filtered when there's a search query.
+```
+
+claude:
+```
+  If you want vibey to carry a fundamental contribution, pull the chat file out and treat it as the contribution:
+
+  - Give it a name and a short spec independent of vibey.
+  - Make sender identity verifiable (signed, or at least set by the server, never by the client).
+  - Show 2 or 3 things that only work because the context is a file anyone can edit.
+
+  Everything else (containers, access, apps, email) is then the reference implementation, not the argument. Without that, vibey is a well-made, open,
+  self-hostable workspace, which is a fine product but not a contribution.
+```
+
+```
+Each one reduced nearly everything to one or two uniform primitives and then refused exceptions:
+
+  - Smalltalk: everything is an object receiving messages.
+  - Unix: everything is a file or a byte stream, and pipes connect them.
+  - HyperCard: everything is a card in a stack, scripted the same way.
+  - Emacs: everything is a buffer plus a Lisp function.
+
+  What made them fundamental was the uniform primitive, not the amount of features. The implementation is what proves the primitive holds up everywhere.
+
+  By that test, vibey has the right candidates: the file, the chat file as the channel, and the project as a container.
+```
+
 ## 2026-12-03
 
 search for within a file: @content:...

@@ -61,10 +61,10 @@ var size = function (bytes) {
    return Math.floor (bytes / (1000 * 1000 * 1000)) + 'G';
 }
 
-var shortcut = function (key, ev, x, verb, path, arg) {
+var shortcut = function (key, ev, x, verb, path, ...args) {
    if (! ev.metaKey || ev.key !== key) return;
    ev.preventDefault ();
-   return B.call (x, verb, path, arg);
+   return B.call (x, verb, path, ...args);
 }
 
 // The path a new file or chat gets: `.md` is added when the name has no extension, and chats end in `.chat.md`.
@@ -131,11 +131,6 @@ window.addEventListener ('hashchange', function () {
    B.call ('read', 'hash');
 });
 
-// Exiting browser full screen (Escape, or the browser's own controls) also turns off `file.full`.
-document.addEventListener ('fullscreenchange', function () {
-   if (! document.fullscreenElement && B.get ('file', 'full')) B.call ('set', ['file', 'full'], false);
-});
-
 // `mobile` is true below tachyons' `-ns` breakpoint (30em) and absent otherwise, so views can branch on `B.get ('mobile')`.
 dale.go (['DOMContentLoaded', 'resize'], function (type) {
    window.addEventListener (type, function () {
@@ -144,24 +139,6 @@ dale.go (['DOMContentLoaded', 'resize'], function (type) {
       if (mobile) B.call ('set', 'mobile', true);
       else        B.call ('rem', [], 'mobile');
    });
-});
-
-// On mobile, a horizontal swipe on the right pane of the files view acts as Command+J (left) or Command+K (right). Swipes that start inside something that scrolls sideways are left to it.
-dale.go (['touchstart', 'touchend'], function (type) {
-   document.addEventListener (type, function (ev) {
-      var touch = ev.changedTouches [0];
-      if (type === 'touchstart') {
-         var scrolls = false;
-         for (var node = ev.target; node && node !== document.body; node = node.parentNode) {
-            if (node.scrollWidth > node.clientWidth && /auto|scroll/.test (getComputedStyle (node).overflowX)) scrolls = true;
-         }
-         return B.call ('mset', 'swipe', scrolls ? undefined : {x: touch.clientX, y: touch.clientY});
-      }
-      var start = B.get ('swipe');
-      if (! start || ! B.get ('mobile') || B.get ('show', 'pane') !== 'right') return;
-      var dx = touch.clientX - start.x, dy = touch.clientY - start.y;
-      if (Math.abs (dx) > 60 && Math.abs (dx) > 2 * Math.abs (dy)) window.dispatchEvent (new KeyboardEvent ('keydown', {key: dx < 0 ? 'j' : 'k', metaKey: true}));
-   }, {capture: true, passive: true});
 });
 
 dale.go (['keydown', 'keyup', 'blur'], function (type) {
@@ -176,8 +153,7 @@ document.addEventListener ('visibilitychange', function () {
       if (error || ! rs.body.csrf) return;
       if (B.get ('returnTo')) return window.location.href = B.get ('returnTo');
       B.call (x, 'set', 'user', rs.body);
-      B.call (x, 'read', 'projects');
-      B.call (x, 'navigate', 'projects');
+      B.call (x, 'navigate', 'home');
       B.call (x, 'snackbar', 'ok', 'Welcome back to vibey!');
    });
 });
@@ -193,7 +169,7 @@ window.onerror = async function (message, source, lineno, colno, error) {
 
 // *** GLOBALS (we need these to be outside the store for performance reasons) ***
 
-var content, editor;
+var content = [], editor = [];
 
 // *** RESPONDERS ***
 
@@ -211,11 +187,16 @@ B.mrespond ([
    // *** NAVIGATION ***
 
    ['navigate', '*', function (x) {
-      if (inc (['projects', 'settings'], x.path [0]) && window.location.host !== baseHost) return window.location.href = window.location.protocol + '//' + baseHost + '/#/' + x.path [0];
+      if (x.path [0] === 'home') {
+         var username = B.get ('user', 'username');
+         var home = B.get ('user', 'anonymous') ? 'public' : username && /^[a-z0-9][a-z0-9\-]{0,54}[a-z0-9]$/.test (username) ? username : B.get ('user', 'id');
+         return window.location.href = window.location.protocol + '//' + home + '.' + baseHost + '/#/f';
+      }
+      if (inc (['login', 'settings'], x.path [0]) && window.location.host !== baseHost) return window.location.href = window.location.protocol + '//' + baseHost + '/#/' + x.path [0];
       var match = x.path [0].match (/^files\/([^/]+)(?:\/(.*))?$/);
       if (match) {
-         var path = match [2] ? 'f/' + filePath (decodeURIComponent (match [2])) : 'f';
-         var project = dale.stopNot (B.get ('projects'), undefined, function (project) {
+         var path = match [2] ? 'f/#lp/' + filePath (decodeURIComponent (match [2])) : 'f';
+         var project = dale.stopNot (B.get ('list', 'projects'), undefined, function (project) {
             if (project.id === match [1]) return project;
          }) || {id: match [1]};
          return window.location.href = window.location.protocol + '//' + (project.subdomain || project.id) + '.' + baseHost + '/#/' + path;
@@ -227,7 +208,26 @@ B.mrespond ([
 
    ['go', 'back', function (x) {
       if (document.referrer) return history.back ();
-      B.call (x, 'navigate', 'projects');
+      B.call (x, 'navigate', 'home');
+   }],
+
+   ['go', 'list', function (x, changes, replace) {
+      var next = {folder: B.get ('search', 'list', 'folder'), search: B.get ('search', 'list', 'query'), 0: B.get ('files', 0), 1: B.get ('files', 1), ... changes};
+      var hash = '#/f' + (next.folder ? '/' + filePath (next.folder) : '') + (next.search ? '/#s/' + encodeURIComponent (next.search) : '') + dale.go ([0, 1], function (index) {
+         if (next [index] && next [index].name) return '/#' + (index ? 'r' : 'l') + (next [index].full ? 'f' : 'p') + '/' + filePath (next [index].name);
+      }).join ('');
+      if (replace) history.replaceState (null, '', hash);
+      if (replace || window.location.hash === hash) return B.call (x, 'read', 'hash');
+      window.location.hash = hash;
+   }],
+
+   // Opens in the focused pane, or the open one; a chat goes to the right pane when no pane is open, and to the other side when one is.
+   ['open', 'file', function (x, name) {
+      var names = [B.get ('files', 0, 'name'), B.get ('files', 1, 'name')];
+      var full = B.get ('files', 0, 'full') ? 0 : B.get ('files', 1, 'full') ? 1 : undefined;
+      var index = full !== undefined ? full : names [0] && names [1] ? (B.get ('files', 1, 'focus') ? 1 : 0) : names [1] || (! names [0] && /\.chat\.md$/.test (name)) ? 1 : 0;
+      if (full === undefined && names [index] && names [index] !== name && ! names [1 - index] && /\.chat\.md$/.test (name)) index = 1 - index;
+      B.call (x, 'go', 'list', {[index]: {full: full === index, name: name}});
    }],
 
    ['read', 'hash', function (x) {
@@ -237,9 +237,7 @@ B.mrespond ([
       var authViews = ['login', 'verify'];
 
       if (subdomain && hash [0] !== 'f') return B.call (x, 'navigate', 'f');
-      if (! subdomain && hash [0] === 'f') return B.call (x, 'navigate', 'projects');
-
-      if (! inc (['f', 'login', 'projects', 'settings', 'verify'], hash [0])) return B.call (x, 'navigate', 'projects');
+      if (! subdomain && ! inc (['login', 'settings', 'verify'], hash [0])) return B.call (x, 'navigate', 'home');
 
       if (hash [0] === 'verify' && hash [1]) return B.call (x, 'verify', hash [1]);
 
@@ -250,46 +248,63 @@ B.mrespond ([
       }
 
       if (B.get ('user', 'mode') === 'cloud') {
-         if (inc (authViews,   hash [0]) &&   B.get ('user', 'csrf')) return B.call (x, 'navigate', 'projects');
+         if (inc (authViews,   hash [0]) &&   B.get ('user', 'csrf')) return B.call (x, 'navigate', 'home');
       }
       else {
-         if (inc (authViews, hash [0])) return B.call (x, 'navigate', 'projects');
+         if (inc (authViews, hash [0])) return B.call (x, 'navigate', 'home');
       }
 
-      if (hash.length > 1 && hash [0] !== 'f') return B.call (x, 'navigate', 'projects');
+      if (hash.length > 1 && hash [0] !== 'f') return B.call (x, 'navigate', 'home');
 
       if (hash [0] === 'settings' && B.get ('user', 'anonymous')) return B.call (x, 'navigate', 'login');
 
       if (hash [0] === 'f') {
-
-         var file = decodeURIComponent (hash.slice (1).join ('/'));
-
-         var files = B.get ('files');
-
-         var defaultFile = '';
-         if (files) dale.stop (files, true, function (f) {
-            if (f.name === 'main.md') {
-               defaultFile = 'main.md';
-               return true;
-            }
+         var segments = dale.fil (hash.slice (1), '', function (segment) {return segment});
+         var folder = [];
+         while (segments.length && segments [0] [0] !== '#') folder.push (decodeURIComponent (segments.shift ()));
+         var search = segments [0] === '#s' ? decodeURIComponent (segments.splice (0, 2) [1] || '') : '';
+         var names = [], full;
+         while (inc (['#lp', '#lf', '#rp', '#rf'], segments [0])) {
+            var pane = segments.shift (), path = [];
+            while (segments.length && segments [0] [0] !== '#') path.push (decodeURIComponent (segments.shift ()));
+            if (! path.length) continue;
+            names [pane [1] === 'r' ? 1 : 0] = path.join ('/');
+            if (pane [2] === 'f' && full === undefined) full = pane [1] === 'r' ? 1 : 0;
+         }
+         if (folder.length) B.call (x, 'set', ['search', 'list', 'folder'], folder.join ('/'));
+         else               B.call (x, 'rem', ['search', 'list'], 'folder');
+         if (search) B.call (x, 'set', ['search', 'list', 'query'], search);
+         else        B.call (x, 'rem', ['search', 'list'], 'query');
+         // The full pane takes the focus; otherwise a newly opened file does, then the file that had it.
+         var previous = [B.get ('files', 0, 'name'), B.get ('files', 1, 'name')];
+         var focused = previous [B.get ('files', 1, 'focus') ? 1 : 0];
+         var focus = full !== undefined ? full : dale.stopNot ([0, 1], undefined, function (index) {
+            if (names [index] && ! inc (previous, names [index])) return index;
          });
-         if (! defaultFile && files && files.length) defaultFile = files [0].name;
-
-         if (! file && defaultFile !== '') return B.call (x, 'navigate', 'f/' + filePath (defaultFile));
-
-         var isApp = /^APP:\d+$/.test (file) && inc (B.get ('apps') || [], parseInt (file.slice (4)));
-         if (files && files.length && ! isApp && ! dale.stop (files, true, function (f) {
-            if (f.name === file) return true;
-         })) return B.call (x, 'navigate', 'f/' + filePath (defaultFile));
-
-         B.call (x, 'set', ['file', 'name'], file);
-
-         if (! B.get ('files')) B.call (x, 'read', 'project');
+         if (focus === undefined && focused && inc (names, focused)) focus = names.indexOf (focused);
+         if (focus === undefined) focus = names [0] ? 0 : names [1] ? 1 : undefined;
+         dale.go ([0, 1], function (index) {
+            if (! names [index] || names [index] !== previous [index]) return;
+            if (index === focus) B.call (x, 'mset', ['files', index, 'focus'], true);
+            else                 B.call (x, 'mrem', ['files', index], 'focus');
+            if (index === full) B.call (x, 'set', ['files', index, 'full'], true);
+            else                B.call (x, 'rem', ['files', index], 'full');
+         });
+         dale.go ([0, 1], function (index) {
+            if (names [index] === previous [index]) return;
+            var file = {name: names [index]};
+            if (index === focus) file.focus = true;
+            if (index === full)  file.full = true;
+            content [index] = undefined;
+            B.call (x, 'set', ['files', index], names [index] ? file : undefined);
+            B.call (x, 'read', 'file', index);
+         });
+         if (! B.get ('list', 'items')) B.call (x, 'read', 'project');
       }
 
       if (hash [0] === 'settings') B.call (x, 'read', 'engines');
 
-      B.call (x, 'set', 'view', hash [0] === 'f' ? 'files' : hash [0]);
+      B.call (x, 'set', 'view', hash [0] === 'f' ? 'list' : hash [0]);
 
    }],
 
@@ -358,10 +373,6 @@ B.mrespond ([
    ['keydown', '*', function (x, ev) {
       if (ev.key === 'Meta') return B.call ('set', ['key', 'command'], true);
 
-      if (B.get ('view') === 'files') dale.keys (B.get ('recent', 'files') || {}).forEach (function (name, i) {
-         shortcut (String (i + 1), ev, x, 'navigate', 'f/' + filePath (name));
-      });
-
       if (B.get ('user', 'admin')) shortcut ('L', ev, x, 'test', 'all');
 
       if (B.get ('view') === 'settings') {
@@ -372,12 +383,7 @@ B.mrespond ([
    }],
 
    [/^(keyup|blur)$/, '*', function (x, ev) {
-      if (x.verb === 'keyup' && ev.key === 'Meta') B.call (x, 'rem', 'key', 'command');
-      if (x.verb === 'blur') {
-         B.call (x, 'rem', 'key', 'command');
-         // Leaving the window (e.g. Cmd-Tab) closes full screen; focus moving into an embedded frame (like the PDF viewer) does not.
-         if (B.get ('file', 'full') && ! document.hasFocus ()) B.call (x, 'set', ['file', 'full'], false);
-      }
+      if (x.verb === 'blur' || ev.key === 'Meta') B.call (x, 'rem', 'key', 'command');
    }],
 
    // *** AUTH ***
@@ -393,7 +399,6 @@ B.mrespond ([
          if (error && error.body.location) return window.location.href = error.body.location + window.location.hash;
 
          B.call (x, 'set', 'user', error ? {anonymous: true, mode: 'cloud'} : rs.body);
-         if (window.location.host === baseHost) B.call (x, 'read', 'projects');
          B.call (x, 'read', 'hash');
       });
    }],
@@ -416,7 +421,7 @@ B.mrespond ([
    ['keydown', '*', function (x, ev) {
       if (B.get ('view') !== 'login') return;
 
-      if (ev.key === 'Escape') return B.call (x, 'navigate', 'projects');
+      if (ev.key === 'Escape') return B.call (x, 'navigate', 'home');
       if (ev.key === 'Enter' && c ('#login') && ! c ('#login').disabled) return B.call (x, 'login', B.get ('user', 'email'));
    }],
 
@@ -428,8 +433,7 @@ B.mrespond ([
          }
          if (B.get ('returnTo')) return window.location.href = B.get ('returnTo');
          B.call (x, 'set', 'user', rs.body);
-         B.call (x, 'read', 'projects');
-         B.call (x, 'navigate', 'projects');
+         B.call (x, 'navigate', 'home');
          B.call (x, 'snackbar', 'ok', 'Welcome back to vibey!');
       });
    }],
@@ -458,17 +462,17 @@ B.mrespond ([
    }],
 
    ['read', 'clientExtension', function (x) {
-      if (B.get ('extendClient') || B.get ('view') !== 'files') return;
+      if (B.get ('extendClient') || B.get ('view') !== 'list') return;
 
       if (B.get ('project', 'ownerId') !== (B.get ('user', 'id') || 'local')) return;
 
-      if (! dale.stop (B.get ('files') || [], true, function (file) {
+      if (! dale.stop (B.get ('list', 'items') || [], true, function (file) {
          return file.name === 'extend-client.js';
       })) return;
 
       B.call (x, 'set', 'extendClient', true);
       B.call (x, 'get', '/f/extend-client.js', function (x, error, rs) {
-         if (! B.get ('extendClient') || B.get ('view') !== 'files') return;
+         if (! B.get ('extendClient') || B.get ('view') !== 'list') return;
          if (error) return B.call (x, 'snackbar', 'error', 'There was a problem loading extend-client.js');
 
          try {
@@ -478,18 +482,6 @@ B.mrespond ([
          catch (error) {
             B.call (x, 'snackbar', 'error', 'There was a problem running extend-client.js');
          }
-      });
-   }],
-
-   ['read', 'projects', function (x) {
-      B.call (x, 'get', '/projects', function (x, error, rs) {
-         if (error) return B.call (x, 'snackbar', 'error', 'There was a problem loading projects');
-         B.call (x, 'set', 'projects', rs.body);
-         var settings = B.get ('user', 'settings') || {};
-         var pinned = dale.fil (settings.pinned, undefined, function (pin) {
-            if (dale.stop (rs.body, true, function (project) {return project.id === pin})) return pin;
-         });
-         if (pinned.length < (settings.pinned || []).length) B.call (x, 'update', 'user', {settings: {... settings, pinned: pinned}});
       });
    }],
 
@@ -505,9 +497,8 @@ B.mrespond ([
          B.call (x, 'snackbar', 'clear');
 
          B.call (x, 'rem', 'new', 'project');
-         B.call (x, 'rem', 'search', 'project');
 
-         window.location.href = window.location.protocol + '//' + (rs.body.subdomain || rs.body.id) + '.' + window.location.host + '/#/f/main.md';
+         window.location.href = window.location.protocol + '//' + (rs.body.subdomain || rs.body.id) + '.' + baseHost + '/#/f/#lp/main.md';
       });
    }],
 
@@ -525,12 +516,6 @@ B.mrespond ([
       B.call (x, 'set', ['show', 'subscribe'], true);
    }],
 
-   ['pin', 'project', function (x, id) {
-      var settings = B.get ('user', 'settings') || {};
-      var pinned = settings.pinned || [];
-      B.call (x, 'update', 'user', {settings: {... settings, pinned: inc (pinned, id) ? dale.fil (pinned, id, function (v) {return v}) : pinned.concat (id)}});
-   }],
-
    ['edit', 'project', function (x) {
       var edit = B.get ('edit', 'project');
       var name = edit.name.trim ();
@@ -539,7 +524,7 @@ B.mrespond ([
       B.call (x, 'put', '/project', {id: edit.id, name: name}, function (x, error) {
          if (error) return B.call (x, 'snackbar', 'error', 'Failed to rename project');
          B.call (x, 'rem', 'edit', 'project');
-         B.call (x, 'read', 'projects');
+         B.call (x, 'read', 'project');
          B.call (x, 'snackbar', 'ok', 'Project renamed');
       });
    }],
@@ -550,7 +535,7 @@ B.mrespond ([
       B.call (x, 'snackbar', 'yellow', 'Deleting project...', 'keep');
       B.call (x, 'delete', '/project/' + project.id, function (x, error) {
          if (error) return B.call (x, 'snackbar', 'error', 'Failed to delete project');
-         B.call (x, 'read', 'projects');
+         B.call (x, 'read', 'project');
          B.call (x, 'snackbar', 'ok', 'Project deleted');
       });
    }],
@@ -573,30 +558,15 @@ B.mrespond ([
 
    ['keydown', '*', function (x, ev) {
 
-      if (B.get ('view') !== 'projects') return;
-
-      if (ev.metaKey && inc (['1', '2', '3', '4', '5'], ev.key) && B.get ('projects')) {
-         var project = views.projectList () [parseInt (ev.key) - 1];
-         if (project) {
-            ev.preventDefault ();
-            B.call (x, 'navigate', 'files/' + project.id);
-         }
-      }
-
-      if (ev.metaKey && ev.key === 's') {
-         ev.preventDefault ();
-         c ('#search-project').focus ();
-      }
+      if (B.get ('view') !== 'list') return;
 
       if (ev.key === 'Enter' && c ('#create-project') && ! c ('#create-project').disabled) return B.call (x, 'create', 'project');
       if (ev.key === 'Enter' && c ('#rename-project') && ! c ('#rename-project').disabled) return B.call (x, 'edit', 'project');
 
       if (ev.key === 'Escape') B.call (x, 'rem', 'show', 'subscribe');
+      if (ev.key === 'Escape') B.call (x, 'rem', 'edit', 'project');
 
-      if (B.get ('new', 'project') === undefined) {
-         if (! B.get ('user', 'anonymous')) shortcut ('e', ev, x, 'start', 'project');
-         return;
-      }
+      if (B.get ('new', 'project') === undefined) return;
 
       if (ev.key === 'Escape') return B.call (x, 'rem', 'new', 'project');
       if (! c ('#create-project').disabled) shortcut ('e', ev, x, 'create', 'project');
@@ -609,22 +579,17 @@ B.mrespond ([
 
    // *** FILES ***
 
-   ['change', 'files', {priority: -1000}, function (x) {
+   ['change', ['list', 'items'], {priority: -1000}, function (x) {
       B.call (x, 'read', 'hash');
-      var selected = c ('#selected-file');
-      if (selected) selected.scrollIntoView ({block: 'center'});
-   }],
-
-   ['change', ['file', 'name'], {priority: -1000}, function (x) {
-      B.call (x, 'read', 'file');
-      var selected = c ('#selected-file');
-      if (selected) selected.scrollIntoView ({block: 'center'});
    }],
 
    ['keydown', '*', function (x, ev) {
 
-      if (B.get ('view') !== 'files') return;
+      if (B.get ('view') !== 'list') return;
       if (B.get ('upload')) return;
+      if (B.get ('new', 'project') !== undefined || B.get ('edit', 'project') || B.get ('show', 'subscribe')) return;
+
+      var p = B.get ('files', 1, 'focus') ? 1 : 0, full = B.get ('files', 0, 'full') ? 0 : B.get ('files', 1, 'full') ? 1 : undefined, names = [B.get ('files', 0, 'name'), B.get ('files', 1, 'name')];
 
       var recipient = ev.target && ev.target.closest && ev.target.closest ('.chat-recipient');
       if (recipient && ! ev.isComposing && ! ev.altKey && ! ev.ctrlKey && ! ev.metaKey) {
@@ -635,7 +600,7 @@ B.mrespond ([
          }
          var options = Array.from (recipient.querySelectorAll ('.chat-recipient-options button'));
          var exact = options.filter (function (option) {return option.textContent === ev.target.value.trim ().toLowerCase ()});
-         if (ev.key === 'Enter' && ev.target.id === 'chat-to' && (options.length === 1 || exact.length)) {
+         if (ev.key === 'Enter' && /^chat-to-\d$/.test (ev.target.id) && (options.length === 1 || exact.length)) {
             ev.preventDefault ();
             (exact [0] || options [0]).click ();
             return;
@@ -652,98 +617,76 @@ B.mrespond ([
          }
       }
 
-      if (ev.metaKey && ev.key === '/') return B.call (x, 'set', ['search', 'content', 'query'], B.get ('search', 'content', 'query') === undefined ? '' : undefined);
+      if (ev.metaKey && ev.key === '/') return B.call (x, 'set', ['search', 'content', p, 'query'], B.get ('search', 'content', p, 'query') === undefined ? '' : undefined);
 
-      if (ev.target && ev.target.id === 'search-text' && ! ev.isComposing) {
+      if (ev.target && ev.target.id === 'search-text-' + (p + 1) && ! ev.isComposing) {
          if (ev.key === 'Escape') {
             ev.preventDefault ();
             ev.target.value = '';
-            var position = editor && editor.getCursor ('to');
-            B.call (x, 'set', ['search', 'content', 'query'], '');
+            var position = editor [p] && editor [p].getCursor ('to');
+            B.call (x, 'set', ['search', 'content', p, 'query'], '');
             if (position) {
-               editor.setCursor (position);
-               editor.focus ();
+               editor [p].setCursor (position);
+               editor [p].focus ();
             }
             return;
          }
          if (ev.key === 'Enter') {
             ev.preventDefault ();
-            return B.call (x, 'find', 'content', ev.shiftKey);
+            return B.call (x, 'find', 'content', p, ev.shiftKey);
          }
       }
 
-      if (ev.metaKey && ev.key === 'd' && c ('#chat-to')) {
+      if (ev.metaKey && ev.key === 'd' && c ('#chat-to-' + (p + 1))) {
          ev.preventDefault ();
-         c ('#chat-to').focus ();
-         c ('#chat-to').select ();
+         c ('#chat-to-' + (p + 1)).focus ();
+         c ('#chat-to-' + (p + 1)).select ();
          return;
       }
 
-      if (ev.metaKey && ev.key === 'Enter' && c ('#chat-editor')) {
+      if (ev.metaKey && ev.key === 'Enter' && c ('#chat-editor-' + (p + 1))) {
          ev.preventDefault ();
-         return B.call (x, 'create', 'message', B.get ('message', 'to'), B.get ('file', 'name'), B.get ('message', 'body'));
+         return B.call (x, 'create', 'message', p, B.get ('messages', p, 'to'), B.get ('messages', p, 'body'));
       }
 
       if (ev.key === 'Enter' && c ('#create-file') && ! c ('#create-file').disabled) return B.call (x, 'create', 'file');
       if (ev.key === 'Enter' && c ('#edit-file') && ! c ('#edit-file').disabled) return B.call (x, 'rename', 'file', B.get ('edit', 'file', 'oldName'), B.get ('edit', 'file', 'newName').trim ());
 
-      if (B.get ('mobile') && B.get ('show', 'pane') === 'right') shortcut ('b', ev, x, 'rem', 'show', 'pane');
-      else                                                        shortcut ('b', ev, x, 'navigate', 'projects');
-      shortcut ('\\', ev, x, 'set', ['file', 'full'], ! B.get ('file', 'full'));
-      if (ev.key === 'Escape' && B.get ('file', 'full') && ! (editor && editor.hasFocus ())) return B.call (x, 'set', ['file', 'full'], false);
+      shortcut ('b', ev, x, 'navigate', 'home');
+      if (names [p]) shortcut ('\\', ev, x, 'go', 'list', {[p]: {full: full === undefined, name: names [p]}});
+      if (ev.key === 'Escape' && full !== undefined && ! (editor [full] && editor [full].hasFocus ())) return B.call (x, 'go', 'list', {[full]: {name: names [full]}});
 
       if (B.get ('new', 'file') === undefined) {
          if (ev.metaKey && ev.key === 's') {
             ev.preventDefault ();
-            c ('#search-file').focus ();
+            if (c ('#search-file')) c ('#search-file').focus ();
          }
-         if (c ('.messages') [0]) {
-            shortcut ('o', ev, x, 'scroll', 'chat', -1);
-            shortcut ('i', ev, x, 'scroll', 'chat', 1);
+         if (c ('#messages-' + (p + 1))) {
+            shortcut ('o', ev, x, 'scroll', 'chat', p, -1);
+            shortcut ('i', ev, x, 'scroll', 'chat', p, 1);
          }
-         else shortcut ('i', ev, x, 'set', ['file', 'mode'], (B.get ('file', 'mode') || 'edit') === 'edit' ? 'view' : 'edit');
+         else if (names [p]) shortcut ('i', ev, x, 'set', ['files', p, 'mode'], (B.get ('files', p, 'mode') || 'view') === 'edit' ? 'view' : 'edit');
          if (ev.metaKey && ev.key === 'e') {
             ev.preventDefault ();
             B.call (x, 'set', ['new', 'file'], '');
             B.call (x, 'set', ['new', 'type'], 'file');
          }
-         if (ev.metaKey && ev.key === 'm' && editor) {
+         if (ev.metaKey && ev.key === 'm' && editor [p]) {
             ev.preventDefault ();
-            editor.focus ();
+            editor [p].focus ();
          }
-         shortcut ('u', ev, x, 'remove', 'file', B.get ('file', 'name'));
-         if (B.get ('file', 'name') && ! B.get ('edit', 'file')) shortcut ('y', ev, x, 'set', ['edit', 'file'], {
-            newName: B.get ('file', 'name'),
-            oldName: B.get ('file', 'name'),
-         });
-
+         if (names [p]) shortcut ('u', ev, x, 'remove', 'file', names [p]);
          if (ev.metaKey && (ev.key === 'j' || ev.key === 'k')) {
-            var files = B.get ('files'), current = B.get ('file', 'name');
-            if (! files || ! files.length) return;
-            ev.preventDefault ();
-
-            var search = B.get ('search', 'file');
-            var expand = B.get ('show', 'files') || {};
-            files = dale.fil (files, undefined, function (file) {
-               if (search && (search !== search.toLowerCase () ? file.name : file.name.toLowerCase ()).indexOf (search) === -1) return;
-               var parts = file.name.split ('/');
-               if (! search && dale.stop (parts.slice (0, -1), true, function (part, depth) {
-                  var prefix = parts.slice (0, depth + 1).join ('/') + '/';
-                  return ! (expand [prefix] !== undefined ? expand [prefix] : (current || '').indexOf (prefix) === 0);
-               })) return;
-               return file;
-            });
-            if (! files.length) return;
-
-            var index = dale.stopNot (files, undefined, function (f, k) {
-               if (f.name === current) return k;
-            });
-            if (index === undefined) index = 0;
-            var next = ev.key === 'j' ? index + 1 : index - 1;
-            if (next < 0) next = files.length - 1;
-            if (next >= files.length) next = 0;
-            return B.call (x, 'navigate', 'f/' + filePath (files [next].name));
+            var step = c ('#' + (ev.key === 'j' ? 'next' : 'previous') + '-file-' + (p + 1));
+            if (step) {
+               ev.preventDefault ();
+               step.click ();
+            }
          }
+         if (names [p] && ! B.get ('edit', 'file')) shortcut ('y', ev, x, 'set', ['edit', 'file'], {
+            newName: names [p],
+            oldName: names [p],
+         });
       }
 
       if (B.get ('new', 'file') !== undefined) {
@@ -774,19 +717,26 @@ B.mrespond ([
       if (B.get ('edit', 'file') !== undefined) c ('#edit-file-input').focus ();
    }],
 
-   ['read', 'project', function (x, noRead) {
-      if (! B.get ('files')) B.call (x, 'mset', 'files', []); // Set it to an empty array to prevent multiple in-flight calls.
+   ['read', 'project', function (x) {
+      if (! B.get ('list', 'items')) B.call (x, 'mset', ['list', 'items'], []); // Set it to an empty array to prevent multiple in-flight calls.
       B.call (x, 'get', '/project', function (x, error, rs) {
          if (error) return B.call (x, 'snackbar', 'error', 'There was a problem loading files');
          var access = rs.body.project.access;
-         B.call (x, 'set', ['project', 'name'], rs.body.project.name);
+         B.call (x, 'set', ['project', 'id'], rs.body.project.id);
+         B.call (x, 'set', ['project', 'pseudo'], rs.body.project.pseudo ? rs.body.project.id : undefined);
+         B.call (x, 'set', ['list', 'projects'], rs.body.projects);
+         B.call (x, 'set', ['project', 'name'], rs.body.project.pseudo ? (rs.body.project.id === 'public' ? 'public' : B.get ('user', 'username') || 'home') : rs.body.project.name);
          B.call (x, 'set', ['project', 'ownerId'], rs.body.project.ownerId);
          // Read-only unless the caller owns the project or has a write grant, even a prefix-scoped one.
-         B.call (x, 'set', ['project', 'read'], access && ! dale.stop (access, true, function (grant) {
+         B.call (x, 'set', ['project', 'read'], rs.body.project.pseudo || access && ! dale.stop (access, true, function (grant) {
             return grant.split (':') [0] === 'write';
          }) ? true : undefined);
          B.call (x, 'set', 'apps', rs.body.apps);
-         B.call (x, 'set', 'files', rs.body.files);
+         var mtimes = dale.obj (B.get ('list', 'items') || [], function (file) {return [file.name, file.mtime]});
+         dale.go (rs.body.files, function (file) {
+            if (mtimes [file.name] !== undefined && mtimes [file.name] !== file.mtime) B.call (x, 'rem', ['list', 'previews'], file.name);
+         });
+         B.call (x, 'set', ['list', 'items'], rs.body.files);
 
          // Second line: bytes that clearing history would free, measured against a fresh single-commit repository.
          // Read-only projects cannot run commands.
@@ -802,8 +752,27 @@ B.mrespond ([
          });
 
          B.call (x, 'read', 'clientExtension');
-         if (! B.get ('user', 'anonymous')) B.call (x, 'read', 'recentProjects');
-         if (! noRead) B.call (x, 'read', 'file');
+         if (! B.get ('user', 'anonymous') && ! rs.body.project.pseudo) B.call (x, 'read', 'recentProjects');
+      });
+   }],
+
+   ['change', [/^(list|view)$/], {match: B.changeResponder}, function (x) {
+      if (B.get ('view') !== 'list' || x.path [1] === 'previews') return;
+      dale.go (B.get ('list', 'items'), async function (file) {
+         if (/\.(avif|bmp|gif|jpe?g|png|svg|webp)$/i.test (file.name)) return;
+         if (B.get ('list', 'previews', file.name) !== undefined) return;
+         if (/\.(m4a|mov|mp3|mp4|ogg|pdf|wav|webm)$/i.test (file.name)) return B.call (x, 'set', ['list', 'previews', file.name], false);
+         B.call (x, 'set', ['list', 'previews', file.name], null);
+         var rs = await fetch ('/f/' + filePath (file.name) + '?raw=1');
+         if (! rs.ok) return B.call (x, 'set', ['list', 'previews', file.name], '');
+         try {
+            var text = new TextDecoder ('utf-8', {fatal: true}).decode (await rs.arrayBuffer ());
+         }
+         catch (error) {
+            return B.call (x, 'set', ['list', 'previews', file.name], false);
+         }
+         if (text.indexOf ('\u0000') !== -1) return B.call (x, 'set', ['list', 'previews', file.name], false);
+         B.call (x, 'set', ['list', 'previews', file.name], /\.chat\.md$/.test (file.name) ? text.slice (-3000) : text.slice (0, /\.html?$/i.test (file.name) ? undefined : 3000));
       });
    }],
 
@@ -813,29 +782,13 @@ B.mrespond ([
       });
    }],
 
-   ['read', 'file', async function (x) {
-      var name = B.get ('file', 'name');
+   ['read', 'file', async function (x, index) {
+      var name = B.get ('files', index, 'name');
+      content [index] = undefined;
       if (name === undefined || name === '') return;
 
-      if (! /^APP:/.test (name)) {
-         var recent = B.get ('recent', 'files') || {};
-         var names = dale.keys (recent);
-         if (names.indexOf (name) === -1) {
-            if (names.length < 3) names.push (name);
-            else {
-               var oldest = names.reduce (function (a, b) {return recent [a] <= recent [b] ? a : b});
-               names [names.indexOf (oldest)] = name;
-            }
-         }
-         var now = new Date ().toISOString ();
-         B.call (x, 'set', ['recent', 'files'], dale.obj (names, function (key) {
-            return [key, key === name ? now : recent [key]];
-         }));
-      }
-
-      content = undefined;
-      B.call (x, 'rem', [], 'sqlite');
-      B.call (x, 'change', 'file');
+      B.call (x, 'set', ['sqlite', index], undefined);
+      B.call (x, 'change', ['files', index, 'content']);
 
       // Wait for this file's previous edits to finish before loading potentially stale server content.
       if ((B.get ('fileEdits') || []).some (function (edit) {
@@ -857,14 +810,14 @@ B.mrespond ([
                // Invalid UTF-8: keep the original bytes for the binary view.
             }
          }
-         if (B.get ('file', 'name') !== name) return;
-         content = newContent;
-         if (content instanceof Uint8Array && new TextDecoder ().decode (content.subarray (0, 16)) === 'SQLite format 3\u0000') {
-            B.call (x, 'set', 'sqlite', {name: name, page: 0});
-            B.call (x, 'query', 'sqlite');
+         if (B.get ('files', index, 'name') !== name) return;
+         content [index] = newContent;
+         if (newContent instanceof Uint8Array && new TextDecoder ().decode (newContent.subarray (0, 16)) === 'SQLite format 3\u0000') {
+            B.call (x, 'set', ['sqlite', index], {name: name, page: 0});
+            B.call (x, 'query', 'sqlite', index);
          }
-         if (type (content) === 'string' && /\.chat\.md$/.test (name) && ! (B.get ('message', 'to') || '').trim ()) {
-            var entries = content.split (/^əəə head [0-9a-f-]{36}\n/im).slice (1).reverse ();
+         if (type (newContent) === 'string' && /\.chat\.md$/.test (name) && ! (B.get ('messages', index, 'to') || '').trim ()) {
+            var entries = newContent.split (/^əəə head [0-9a-f-]{36}\n/im).slice (1).reverse ();
             var recipient = dale.stopNot (entries, undefined, function (entry) {
                var body = entry.match (/^əəə body [0-9a-f-]{36}\n/im);
                if (! body) return;
@@ -878,23 +831,23 @@ B.mrespond ([
                   if (to === 'ai-' + m.model && modelCredential (m, B.get ('user', 'credentials'))) return to;
                }) || 'all';
             }) || 'all';
-            B.call (x, 'set', ['message', 'to'], recipient);
+            B.call (x, 'set', ['messages', index, 'to'], recipient);
          }
-         B.call (x, 'change', 'file');
+         B.call (x, 'change', ['files', index, 'content']);
          if (/\.chat\.md$/.test (name)) requestAnimationFrame (function () {
-            if (B.get ('view') !== 'files' || B.get ('file', 'name') !== name) return;
-            var messages = c ('.messages') [0];
+            if (B.get ('view') !== 'list' || B.get ('files', index, 'name') !== name) return;
+            var messages = c ('#messages-' + (index + 1));
             if (messages) messages.scrollTop = messages.scrollHeight;
          });
       }
       catch (error) {
-         if (B.get ('file', 'name') !== name) return;
+         if (B.get ('files', index, 'name') !== name) return;
          B.call (x, 'snackbar', 'error', 'There was a problem loading the file');
       }
    }],
 
-   ['query', 'sqlite', async function (x) {
-      var name = B.get ('sqlite', 'name');
+   ['query', 'sqlite', async function (x, index) {
+      var name = B.get ('sqlite', index, 'name');
       try {
          if (! window.initSqlJs) await new Promise (function (resolve, reject) {
             var script = document.createElement ('script');
@@ -906,13 +859,13 @@ B.mrespond ([
          var SQL = await initSqlJs ({locateFile: function (file) {return 'assets/sql.js/dist/' + file}});
       }
       catch (error) {
-         return B.call (x, 'set', ['sqlite', 'error'], 'There was a problem loading the SQLite viewer');
+         return B.call (x, 'set', ['sqlite', index, 'error'], 'There was a problem loading the SQLite viewer');
       }
-      if (B.get ('sqlite', 'name') !== name) return;
+      if (B.get ('sqlite', index, 'name') !== name) return;
 
-      var state = B.get ('sqlite'), db, page, result = {name: name, page: state.page, query: state.query};
+      var state = B.get ('sqlite', index), db, page, result = {name: name, page: state.page, query: state.query};
       try {
-         db = new SQL.Database (content);
+         db = new SQL.Database (content [index]);
          result.tables = dale.go ((db.exec ("SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY name") [0] || {values: []}).values, function (row) {return row [0]});
          result.table = inc (result.tables, state.table) ? state.table : result.tables [0];
          if (state.query) {
@@ -938,11 +891,11 @@ B.mrespond ([
          result.error = error.message;
       }
       if (db) db.close ();
-      B.call (x, 'set', 'sqlite', result);
+      B.call (x, 'set', ['sqlite', index], result);
    }],
 
-   ['download', 'file', function (x) {
-      var file = B.get ('file');
+   ['download', 'file', function (x, index) {
+      var file = B.get ('files', index);
       if (! file || ! file.name) return;
 
       var link = document.createElement ('a');
@@ -953,7 +906,8 @@ B.mrespond ([
       link.remove ();
    }],
 
-   ['edit', 'file', function (x, name, newContent) {
+   ['edit', 'file', function (x, index, newContent) {
+      var name = B.get ('files', index, 'name');
       var chunks = function (before, after) {
          if (before === after) return [];
          if (! before || before === '[EOF]') return [{overwrite: true, content: after}];
@@ -1001,7 +955,7 @@ B.mrespond ([
          return edits;
       };
 
-      var edits = chunks (content, newContent);
+      var edits = chunks (content [index], newContent);
       if (edits === false) edits = [{overwrite: true, content: newContent}];
       if (! edits.length) return;
 
@@ -1013,9 +967,10 @@ B.mrespond ([
       var idle = queue.length === 0;
       dale.go (edits, function (edit) {
          edit.file = name;
+         edit.index = index;
          queue.push (edit);
       });
-      content = newContent;
+      content [index] = newContent;
       if (! idle) return;
 
       var next = function () {
@@ -1029,20 +984,20 @@ B.mrespond ([
             body.newText = edit.newText;
          }
          B.call (x, 'post', write ? '/project/write' : '/project/edit', body, function (x, error) {
-            var selected = B.get ('file', 'name') === edit.file;
+            var selected = B.get ('files', edit.index, 'name') === edit.file;
             if (error) {
                console.error ('Error saving file', edit.file, error);
                dale.go (queue.slice (), function (entry) {
                   if (entry.file === edit.file) queue.splice (queue.indexOf (entry), 1);
                });
-               if (selected && content !== undefined && c ('#file-editor') && confirm (
+               if (selected && content [edit.index] !== undefined && editor [edit.index] && c ('#file-editor-' + (edit.index + 1)) && confirm (
                   'Could not save ' + edit.file + '.\n\nOK: overwrite with your local version.\nCancel: load the server version.'
                )) {
-                  queue.unshift ({file: edit.file, overwrite: true, content: editor.getValue ()});
+                  queue.unshift ({file: edit.file, index: edit.index, overwrite: true, content: editor [edit.index].getValue ()});
                }
                else {
                   B.call (x, 'snackbar', 'error', 'Could not save ' + edit.file);
-                  if (selected) content = undefined;
+                  if (selected) content [edit.index] = undefined;
                }
             }
             else queue.shift ();
@@ -1050,7 +1005,7 @@ B.mrespond ([
             var pending = queue.some (function (entry) {
                return entry.file === edit.file;
             });
-            if (selected && ! pending && content === undefined) B.call (x, 'read', 'file');
+            if (selected && ! pending && content [edit.index] === undefined) B.call (x, 'read', 'file', edit.index);
             next ();
          });
       };
@@ -1062,15 +1017,17 @@ B.mrespond ([
          if (error) return B.call (x, 'snackbar', 'error', 'There was a problem ' + (New ? 'creating' : 'saving') + ' the file');
 
          if (New) {
-            B.call (x, 'navigate', 'f/' + filePath (name));
+            B.call (x, 'open', 'file', name);
             B.call (x, 'read', 'project');
          }
-         if (! New && B.get ('file', 'name') === name) content = newContent;
+         if (! New) dale.go ([0, 1], function (index) {
+            if (B.get ('files', index, 'name') === name) content [index] = newContent;
+         });
 
-         dale.go (B.get ('files') || [], function (file, index) {
+         dale.go (B.get ('list', 'items') || [], function (file, index) {
             if (file.name === name) {
-               B.call (x, 'set', ['files', index, 'mtime'], Date.now ());
-               B.call (x, 'set', ['files', index, 'size'], newContent.length);
+               B.call (x, 'set', ['list', 'items', index, 'mtime'], Date.now ());
+               B.call (x, 'set', ['list', 'items', index, 'size'], new TextEncoder ().encode (newContent).length);
             }
          });
       });
@@ -1083,11 +1040,9 @@ B.mrespond ([
 
       B.call (x, 'write', 'file', name, '', 'new');
 
-      B.call (x, 'add', 'files', {name}); // Put the file in files temporarily until the list of projects is refreshed, so we can navigate to it.
-      if (B.get ('file', 'name') === name) B.call (x, 'navigate', 'f/' + filePath (name));
+      B.call (x, 'add', ['list', 'items'], {name}); // Put the file in the list temporarily until the project is read again, so we can navigate to it.
 
       B.call (x, 'rem', 'new', 'file');
-      if (B.get ('mobile')) B.call (x, 'set', ['show', 'pane'], 'right');
    }],
 
    ['clear', 'history', function (x) {
@@ -1112,7 +1067,9 @@ B.mrespond ([
       B.call (x, 'post', '/project/run', {command: 'rm -- ' + path}, function (x, error, rs) {
          if (error || rs.body.code) return B.call (x, 'snackbar', 'error', 'Failed to delete file');
          B.call (x, 'read', 'project');
-         if (B.get ('file', 'name') === name) B.call (x, 'navigate', 'f');
+         if (inc ([B.get ('files', 0, 'name'), B.get ('files', 1, 'name')], name)) B.call (x, 'go', 'list', dale.obj ([0, 1], function (index) {
+            if (B.get ('files', index, 'name') === name) return [index, undefined];
+         }));
       });
    }],
 
@@ -1138,9 +1095,11 @@ B.mrespond ([
       }, function (x, error, rs) {
          if (error || rs.body.code) return B.call (x, 'snackbar', 'error', 'Failed to rename file: check if there is a file in the way of the path you are setting');
          B.call (x, 'rem', 'edit', 'file');
-         B.call (x, 'add', 'files', {name: newName}); // Put the file in files temporarily until the list of projects is refreshed, so we can navigate to it.
+         B.call (x, 'add', ['list', 'items'], {name: newName}); // Put the file in the list temporarily until the project is read again, so we can navigate to it.
          B.call (x, 'read', 'project');
-         if (B.get ('file', 'name') === oldName) B.call (x, 'navigate', 'f/' + filePath (newName));
+         if (inc ([B.get ('files', 0, 'name'), B.get ('files', 1, 'name')], oldName)) B.call (x, 'go', 'list', dale.obj ([0, 1], function (index) {
+            if (B.get ('files', index, 'name') === oldName) return [index, {full: B.get ('files', index, 'full'), name: newName}];
+         }));
       });
    }],
 
@@ -1148,6 +1107,7 @@ B.mrespond ([
    ['upload', [/^(file|folder)$/], function (x, files, options) {
       if (! files || ! files.length || B.get ('upload')) return;
       options = options || {};
+      var folder = (B.get ('new', 'file') || '').trim ().replace (/^\/+|\/+$/g, '');
       var done = 0, finished = 0, total = files.length, uploaded = [];
       B.call (x, 'set', 'upload', {done: done, total: total});
 
@@ -1167,12 +1127,12 @@ B.mrespond ([
          }
          if (options.cb) return options.cb (uploaded);
          B.call (x, 'read', 'project');
-         B.call (x, 'add', 'files', {name}); // Put the file in files temporarily until the list of projects is refreshed, so we can navigate to it.
-         if (total === 1 && done === total) B.call (x, 'navigate', 'f/' + filePath (name));
+         B.call (x, 'add', ['list', 'items'], {name}); // Put the file in the list temporarily until the project is read again, so we can navigate to it.
+         if (total === 1 && done === total) B.call (x, 'open', 'file', name);
       }
 
       dale.go (files, function (file, index) {
-         var name = options.prefix !== undefined ? options.prefix + file.name : file.webkitRelativePath || file.name;
+         var name = options.prefix !== undefined ? options.prefix + file.name : (folder ? folder + '/' : '') + (file.webkitRelativePath || file.name);
          var body = new FormData ();
          body.append ('path', name);
          body.append ('file', file, 'upload');
@@ -1202,77 +1162,91 @@ B.mrespond ([
 
    ['change', ['user', 'settings'], {match: B.changeResponder}, function (x) {
       if (B.get ('user', 'settings', 'vi') && ! B.get ('mobile')) vimClipboard ();
-      if (editor) editor.setOption ('keyMap', B.get ('user', 'settings', 'vi') && ! B.get ('mobile') ? 'vim' : 'default');
+      dale.go (editor, function (instance) {
+         if (instance) instance.setOption ('keyMap', B.get ('user', 'settings', 'vi') && ! B.get ('mobile') ? 'vim' : 'default');
+      });
    }],
 
-   ['change', [/^(project|file)$/], {match: B.changeResponder, priority: -1000}, function (x) {
-      if (B.get ('view') !== 'files') return;
+   ['change', [/^(project|files)$/], {match: B.changeResponder, priority: -1000}, function (x) {
+      if (B.get ('view') !== 'list') return;
       if (x.path [0] === 'project' && x.path [1] === 'size') return;
 
-      var name = B.get ('file', 'name') || '';
+      dale.go ([0, 1], function (index) {
+         // A change to the other pane can still redraw this one, which takes its editor out of the page.
+         var target = c ('#file-editor-' + (index + 1)) || c ('#chat-editor-' + (index + 1));
+         if (x.path [0] === 'files' && x.path.length > 1 && x.path [1] !== index && editor [index] && target && target.contains (editor [index].getWrapperElement ())) return;
 
-      // *** EDITOR ***
+         var name = B.get ('files', index, 'name') || '';
+         var focused = !! B.get ('files', index, 'focus');
 
-      if (editor) editor.getWrapperElement ().remove ();
+         // *** EDITOR ***
 
-      if (c ('#file-editor')) {
-         editor = CodeMirror (c ('#file-editor'), {
-            readOnly: content === undefined || !! B.get ('project', 'read'),
-            keyMap: B.get ('user', 'settings', 'vi') && ! B.get ('mobile') ? 'vim' : 'default',
-            lineNumbers: true,
-            lineWrapping: true,
-            mode: name.match (/\.js$/) ? 'javascript' : name.match (/\.py$/) ? 'python' : name.match (/\.md$/) ? 'markdown' : null,
-            value: content || '',
-         });
+         if (editor [index]) editor [index].getWrapperElement ().remove ();
+         editor [index] = undefined;
 
-         var position = B.get ('editor', 'position', B.get ('project', 'name'), name);
-         if (position) editor.setCursor (position.line, position.ch);
-         editor.focus ();
-         if (position) editor.scrollTo (position.left, position.top);
-         var savePosition = function (cm) {
-            B.call (x, 'mset', ['editor', 'position', B.get ('project', 'name'), name], {
-               ch: cm.getCursor ().ch,
-               left: cm.getScrollInfo ().left,
-               line: cm.getCursor ().line,
-               top: cm.getScrollInfo ().top,
+         if (c ('#file-editor-' + (index + 1))) {
+            editor [index] = CodeMirror (c ('#file-editor-' + (index + 1)), {
+               readOnly: content [index] === undefined || !! B.get ('project', 'read'),
+               keyMap: B.get ('user', 'settings', 'vi') && ! B.get ('mobile') ? 'vim' : 'default',
+               lineNumbers: true,
+               lineWrapping: true,
+               mode: name.match (/\.js$/) ? 'javascript' : name.match (/\.py$/) ? 'python' : name.match (/\.md$/) ? 'markdown' : null,
+               value: content [index] || '',
             });
-         };
-         editor.on ('cursorActivity', savePosition);
-         editor.on ('scroll', savePosition);
-         editor.on ('change', function (cm) {
-            var newContent = cm.getValue ();
-            if (content !== undefined && content !== newContent) B.call (x, 'edit', 'file', B.get ('file', 'name'), newContent);
-            B.call (x, 'highlight', 'content');
-         });
-      }
 
-      if (c ('#chat-editor')) {
-         editor = CodeMirror (c ('#chat-editor'), {
-            extraKeys: {
-               'Cmd-D': false,
-            },
-            keyMap: B.get ('user', 'settings', 'vi') && ! B.get ('mobile') ? 'vim' : 'default',
-            lineWrapping: true,
-            mode: 'markdown',
-            value: B.get ('message', 'body') || '',
-         });
+            var position = B.get ('editor', 'position', B.get ('project', 'name'), name);
+            if (position) editor [index].setCursor (position.line, position.ch);
+            if (focused) editor [index].focus ();
+            if (position) editor [index].scrollTo (position.left, position.top);
+            var savePosition = function (cm) {
+               B.call (x, 'mset', ['editor', 'position', B.get ('project', 'name'), name], {
+                  ch: cm.getCursor ().ch,
+                  left: cm.getScrollInfo ().left,
+                  line: cm.getCursor ().line,
+                  top: cm.getScrollInfo ().top,
+               });
+            };
+            editor [index].on ('cursorActivity', savePosition);
+            editor [index].on ('scroll', savePosition);
+            editor [index].on ('change', function (cm) {
+               var newContent = cm.getValue ();
+               if (content [index] !== undefined && content [index] !== newContent) B.call (x, 'edit', 'file', index, newContent);
+               B.call (x, 'highlight', 'content', index);
+            });
+         }
 
-         editor.setCursor (editor.lineCount () - 1, Infinity);
-         editor.focus ();
-         editor.on ('change', function (cm) {
-            B.call (x, 'set', ['message', 'body'], cm.getValue ());
+         if (c ('#chat-editor-' + (index + 1))) {
+            editor [index] = CodeMirror (c ('#chat-editor-' + (index + 1)), {
+               extraKeys: {
+                  'Cmd-D': false,
+               },
+               keyMap: B.get ('user', 'settings', 'vi') && ! B.get ('mobile') ? 'vim' : 'default',
+               lineWrapping: true,
+               mode: 'markdown',
+               value: B.get ('messages', index, 'body') || '',
+            });
+
+            editor [index].setCursor (editor [index].lineCount () - 1, Infinity);
+            if (focused) editor [index].focus ();
+            editor [index].on ('change', function (cm) {
+               B.call (x, 'set', ['messages', index, 'body'], cm.getValue ());
+            });
+         }
+         if (editor [index]) editor [index].on ('focus', function () {
+            B.call (x, 'mrem', ['files', 1 - index], 'focus');
+            B.call (x, 'mset', ['files', index, 'focus'], true);
          });
-      }
-      B.call (x, 'highlight', 'content');
+         B.call (x, 'highlight', 'content', index);
+      });
    }],
 
-   ['change', ['search', 'content', 'query'], function (x) {
-      B.call (x, 'highlight', 'content');
+   ['change', ['search', 'content', /^\d$/, 'query'], function (x) {
+      B.call (x, 'highlight', 'content', x.path [2]);
    }],
 
-   ['change', ['search', 'content', 'query'], {priority: -1001}, function (x, query, previous) {
-      if (B.get ('view') !== 'files' || query === undefined || previous !== undefined) return;
-      var input = c ('input[aria-label="Search messages"], input[aria-label="Search text"]') [0];
+   ['change', ['search', 'content', /^\d$/, 'query'], {priority: -1001}, function (x, query, previous) {
+      if (B.get ('view') !== 'list' || query === undefined || previous !== undefined) return;
+      var input = c ('#search-text-' + (x.path [2] + 1)) || c ('#search-messages-' + (x.path [2] + 1));
       if (input) {
          input.focus ();
          input.select ();
@@ -1280,69 +1254,54 @@ B.mrespond ([
    }],
 
    ['change', 'view', {priority: -1001}, function (x) {
-      B.call (x, 'highlight', 'content');
+      B.call (x, 'highlight', 'content', 0);
+      B.call (x, 'highlight', 'content', 1);
    }],
 
-   ['change', ['show', 'pane'], {priority: -1000}, function (x) {
-      if (! B.get ('mobile') || ! document.querySelector ('#panes')) return;
-      window.scrollTo (0, 0);
-      document.querySelector ('#panes > ' + (B.get ('show', 'pane') === 'right' ? ':last-child' : ':first-child')).scrollTop = 0;
-   }],
-
-   ['change', ['file', 'full'], {match: B.changeResponder}, function (x) {
-      var full = !! B.get ('file', 'full');
-      if (full === !! document.fullscreenElement) return;
-      if (full) document.documentElement.requestFullscreen ().then (function () {
-         if (navigator.keyboard && B.get ('user', 'settings', 'vi')) navigator.keyboard.lock (['Escape']);
-      }).catch (function () {});
-      else {
-         if (navigator.keyboard) navigator.keyboard.unlock ();
-         document.exitFullscreen ();
-      }
-   }],
-
-   ['highlight', 'content', function (x) {
-      B.call (x, 'set', ['search', 'content', 'current'], 0);
-      if (B.get ('view') !== 'files' || ! editor || ! c ('#file-editor')) {
-         return B.call (x, 'set', ['search', 'content', 'count'], 0);
+   ['highlight', 'content', function (x, index) {
+      B.call (x, 'set', ['search', 'content', index, 'current'], 0);
+      var instance = editor [index];
+      if (B.get ('view') !== 'list' || ! instance || ! c ('#file-editor-' + (index + 1))) {
+         return B.call (x, 'set', ['search', 'content', index, 'count'], 0);
       }
 
-      var query = B.get ('search', 'content', 'query') || '';
-      editor.operation (function () {
-         if (editor.state.contentSearchCurrent) editor.state.contentSearchCurrent.clear ();
-         editor.state.contentSearchCurrent = undefined;
-         dale.go (editor.state.contentSearchMarks || [], function (mark) {
+      var query = B.get ('search', 'content', index, 'query') || '';
+      instance.operation (function () {
+         if (instance.state.contentSearchCurrent) instance.state.contentSearchCurrent.clear ();
+         instance.state.contentSearchCurrent = undefined;
+         dale.go (instance.state.contentSearchMarks || [], function (mark) {
             mark.clear ();
          });
-         editor.state.contentSearchMarks = [];
+         instance.state.contentSearchMarks = [];
          if (! query) return;
 
-         var cursor = editor.getSearchCursor (query, {
+         var cursor = instance.getSearchCursor (query, {
             ch: 0,
             line: 0,
          }, true);
          while (cursor.findNext ()) {
-            editor.state.contentSearchMarks.push (editor.markText (cursor.from (), cursor.to (), {
+            instance.state.contentSearchMarks.push (instance.markText (cursor.from (), cursor.to (), {
                className: 'content-search-match',
             }));
          }
       });
-      B.call (x, 'set', ['search', 'content', 'count'], editor.state.contentSearchMarks.length);
+      B.call (x, 'set', ['search', 'content', index, 'count'], instance.state.contentSearchMarks.length);
    }],
 
-   ['find', 'content', function (x, backwards) {
-      var query = B.get ('search', 'content', 'query') || '';
-      if (! query || ! editor || ! c ('#file-editor')) return;
+   ['find', 'content', function (x, index, backwards) {
+      var query = B.get ('search', 'content', index, 'query') || '';
+      var instance = editor [index];
+      if (! query || ! instance || ! c ('#file-editor-' + (index + 1))) return;
 
-      var cursor = editor.getSearchCursor (
+      var cursor = instance.getSearchCursor (
          query,
-         editor.getCursor (backwards ? 'from' : 'to'),
+         instance.getCursor (backwards ? 'from' : 'to'),
          true
       );
       if (! cursor.find (backwards)) {
-         cursor = editor.getSearchCursor (query, backwards ? {
-            ch: editor.getLine (editor.lastLine ()).length,
-            line: editor.lastLine (),
+         cursor = instance.getSearchCursor (query, backwards ? {
+            ch: instance.getLine (instance.lastLine ()).length,
+            line: instance.lastLine (),
          } : {
             ch: 0,
             line: 0,
@@ -1350,17 +1309,17 @@ B.mrespond ([
          if (! cursor.find (backwards)) return;
       }
 
-      if (editor.state.contentSearchCurrent) editor.state.contentSearchCurrent.clear ();
-      editor.state.contentSearchCurrent = editor.markText (cursor.from (), cursor.to (), {
+      if (instance.state.contentSearchCurrent) instance.state.contentSearchCurrent.clear ();
+      instance.state.contentSearchCurrent = instance.markText (cursor.from (), cursor.to (), {
          className: 'content-search-current',
       });
-      var current = dale.stopNot (editor.state.contentSearchMarks || [], undefined, function (mark, index) {
+      var current = dale.stopNot (instance.state.contentSearchMarks || [], undefined, function (mark, index) {
          var range = mark.find ();
          if (range && range.from.line === cursor.from ().line && range.from.ch === cursor.from ().ch) return index + 1;
       });
-      B.call (x, 'set', ['search', 'content', 'current'], current || 0);
-      editor.setSelection (cursor.from (), cursor.to ());
-      editor.scrollIntoView ({
+      B.call (x, 'set', ['search', 'content', index, 'current'], current || 0);
+      instance.setSelection (cursor.from (), cursor.to ());
+      instance.scrollIntoView ({
          from: cursor.from (),
          to: cursor.to (),
       });
@@ -1368,31 +1327,31 @@ B.mrespond ([
 
    // *** CHATS ***
 
-   ['cancel', 'message', function (x, id) {
-      var name = B.get ('file', 'name');
-      if (! name || type (content) !== 'string') return;
-      if (B.get ('message', 'cancelling', id)) return;
+   ['cancel', 'message', function (x, index, id) {
+      var name = B.get ('files', index, 'name');
+      if (! name || type (content [index]) !== 'string') return;
+      if (B.get ('messages', index, 'cancelling', id)) return;
 
-      var head = content.match (new RegExp (
+      var head = content [index].match (new RegExp (
          '^əəə head ' + id + '\\n(?:(?!əəə (?:head|body) )[^\\n]*\\n)*?pending 1\\n', 'im'
       ));
       if (! head) return;
 
-      B.call (x, 'set', ['message', 'cancelling', id], true);
+      B.call (x, 'set', ['messages', index, 'cancelling', id], true);
       B.call (x, 'post', '/project/edit', {
          newText: head [0].replace (/^pending 1$/m, 'cancelled ' + new Date ().toISOString () + '\npending 0'),
          oldText: head [0],
          path: name,
       }, function (x, error) {
-         B.call (x, 'rem', ['message', 'cancelling'], id);
+         B.call (x, 'rem', ['messages', index, 'cancelling'], id);
          if (error) return B.call (x, 'snackbar', 'error', 'Could not stop the message; it may have already finished');
-         if (B.get ('file', 'name') !== name) return;
-         B.call (x, 'read', 'file');
+         if (B.get ('files', index, 'name') !== name) return;
+         B.call (x, 'read', 'file', index);
       });
    }],
 
-   ['scroll', 'chat', function (x, direction) {
-      var viewport = c ('.messages') [0];
+   ['scroll', 'chat', function (x, index, direction) {
+      var viewport = c ('#messages-' + (index + 1));
       if (! viewport) return;
 
       var rows = Array.from (viewport.children);
@@ -1425,158 +1384,166 @@ B.mrespond ([
       if (row) row.scrollIntoView ({behavior: 'smooth', block: 'start'});
    }],
 
-   ['change', [/^(content|file|view)$/], {match: B.changeResponder}, function (x) {
-      var name = B.get ('file', 'name') || '';
-      var pending = [];
-      if (B.get ('view') === 'files' && /\.chat\.md$/.test (name) && type (content) === 'string') {
-         var heads = /^əəə head ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\n([\s\S]*?)^əəə body \1\n/gim;
-         var match;
-         while ((match = heads.exec (content))) {
-            if (/^pending 1$/m.test (match [2])) pending.push (name + '/' + match [1]);
+   ['change', [/^(content|files|view)$/], {match: B.changeResponder}, function (x) {
+      dale.go ([0, 1], function (index) {
+         if (inc (['content', 'files'], x.path [0]) && x.path.length > 1 && x.path [1] !== index) return;
+         var name = B.get ('files', index, 'name') || '';
+         var pending = [];
+         if (B.get ('view') === 'list' && /\.chat\.md$/.test (name) && type (content [index]) === 'string') {
+            var heads = /^əəə head ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\n([\s\S]*?)^əəə body \1\n/gim;
+            var match;
+            while ((match = heads.exec (content [index]))) {
+               if (/^pending 1$/m.test (match [2])) pending.push (name + '/' + match [1]);
+            }
          }
-      }
-      B.call (x, 'mset', ['pending', 'messages'], pending);
-      B.call (x, 'change', ['pending', 'messages']);
+         B.call (x, 'mset', ['pending', index, 'messages'], pending);
+         B.call (x, 'change', ['pending', index, 'messages']);
+      });
    }],
 
-   ['change', ['pending', 'messages'], function (x) {
-      var pending = B.get ('pending', 'messages') || [];
+   ['change', ['pending', /^\d$/, 'messages'], function (x) {
+      var index = x.path [1];
+      var pending = B.get ('pending', index, 'messages') || [];
       // Appends messages missing from content, in order; skips ids that are already present.
       var appendMessages = function (x, name, ids, cb) {
          var stale = function () {
-            return B.get ('file', 'name') !== name || type (content) !== 'string';
+            return B.get ('files', index, 'name') !== name || type (content [index]) !== 'string';
          };
          var present = function (id) {
-            return new RegExp ('^əəə head ' + id + '\\n', 'im').test (content);
+            return new RegExp ('^əəə head ' + id + '\\n', 'im').test (content [index]);
          };
          if (! ids.length || stale ()) return cb ();
          if (present (ids [0])) return appendMessages (x, name, ids.slice (1), cb);
          B.call (x, 'get', '/project/message/' + ids [0] + '/' + filePath (name), function (x, error, rs) {
             if (error || stale ()) return cb ();
             if (! present (ids [0])) {
-               content += '\n' + rs.body.message;
-               B.call (x, 'change', 'content');
+               content [index] += '\n' + rs.body.message;
+               B.call (x, 'change', ['content', index]);
             }
             appendMessages (x, name, ids.slice (1), cb);
          });
       };
       dale.go (pending, function (key) {
-         if (B.get ('pending', 'requests', key) !== undefined) return;
+         if (B.get ('pending', index, 'requests', key) !== undefined) return;
          var parts = key.split ('/');
          var id = parts.pop ();
          var name = parts.join ('/');
          var inFlight = false;
 
-         // TODO: remove
-         //return;
-
          var interval = setInterval (function () {
-            if (B.get ('pending', 'requests', key) !== interval) return clearInterval (interval);
+            if (B.get ('pending', index, 'requests', key) !== interval) return clearInterval (interval);
             if (inFlight) return;
             inFlight = true;
             B.call (x, 'get', '/project/message/' + id + '/' + filePath (name), function (x, error, rs) {
-               if (error || B.get ('pending', 'requests', key) !== interval) return inFlight = false;
-               if (B.get ('file', 'name') !== name || type (content) !== 'string') return inFlight = false;
+               if (error || B.get ('pending', index, 'requests', key) !== interval) return inFlight = false;
+               if (B.get ('files', index, 'name') !== name || type (content [index]) !== 'string') return inFlight = false;
 
-               var head = content.match (new RegExp ('^əəə head ' + id + '\\n', 'im'));
+               var head = content [index].match (new RegExp ('^əəə head ' + id + '\\n', 'im'));
                if (! head) return inFlight = false;
-               var rest = content.slice (head.index + head [0].length);
+               var rest = content [index].slice (head.index + head [0].length);
                var nextHead = rest.match (/^əəə head [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\n/im);
-               var end = nextHead ? head.index + head [0].length + nextHead.index - 1 : content.length;
-               var updated = content.slice (0, head.index) + rs.body.message + content.slice (end);
-               if (updated !== content) {
+               var end = nextHead ? head.index + head [0].length + nextHead.index - 1 : content [index].length;
+               var updated = content [index].slice (0, head.index) + rs.body.message + content [index].slice (end);
+               if (updated !== content [index]) {
                   var body = rs.body.message.match (/^əəə body [0-9a-f-]{36}\n/im);
                   var finished = body && ! /^pending 1$/m.test (rs.body.message.slice (0, body.index));
-                  var exited = /\nExit code: -?\d+\s*$/.test (rs.body.message) && ! /\nExit code: -?\d+\s*$/.test (content.slice (head.index, end));
-                  content = updated;
-                  B.call (x, 'change', 'content');
-                  if (finished || exited) B.call (x, 'read', 'project', true);
+                  var exited = /\nExit code: -?\d+\s*$/.test (rs.body.message) && ! /\nExit code: -?\d+\s*$/.test (content [index].slice (head.index, end));
+                  content [index] = updated;
+                  B.call (x, 'change', ['content', index]);
+                  if (finished || exited) B.call (x, 'read', 'project');
                }
                appendMessages (x, name, rs.body.next, function () {
                   inFlight = false;
                });
             });
          }, 100);
-         B.call (x, 'set', ['pending', 'requests', key], interval);
+         B.call (x, 'set', ['pending', index, 'requests', key], interval);
       });
-      dale.go (B.get ('pending', 'requests') || {}, function (interval, key) {
+      dale.go (B.get ('pending', index, 'requests') || {}, function (interval, key) {
          if (inc (pending, key)) return;
          clearInterval (interval);
-         B.call (x, 'rem', ['pending', 'requests'], key);
+         B.call (x, 'rem', ['pending', index, 'requests'], key);
       });
 
-      clearTimeout (B.get ('pending', 'idle'));
-      B.call (x, 'mset', ['pending', 'idle'], undefined);
-      var name = B.get ('file', 'name') || '';
-      if (pending.length || B.get ('view') !== 'files' || type (content) !== 'string') return;
-      var ids = /\.chat\.md$/.test (name) && content.match (/^əəə head [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/gim) || [];
+      clearTimeout (B.get ('pending', index, 'idle'));
+      B.call (x, 'mset', ['pending', index, 'idle'], undefined);
+      var name = B.get ('files', index, 'name') || '';
+      if (pending.length || B.get ('view') !== 'list' || type (content [index]) !== 'string') return;
+      var ids = /\.chat\.md$/.test (name) && content [index].match (/^əəə head [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/gim) || [];
       var lastId = ids.length ? ids [ids.length - 1].slice ('əəə head '.length) : undefined;
-      var before = content;
+      var before = content [index];
       var timer = setTimeout (function () {
-         if (B.get ('pending', 'idle') !== timer || B.get ('file', 'name') !== name) return;
+         if (B.get ('pending', index, 'idle') !== timer || B.get ('files', index, 'name') !== name) return;
          var again = function () {
-            if (B.get ('pending', 'idle') === timer) B.call (x, 'change', ['pending', 'messages']);
+            if (B.get ('pending', index, 'idle') === timer) B.call (x, 'change', ['pending', index, 'messages']);
          };
          if (! lastId) return fetch ('/f/' + filePath (name) + '?raw=1').then (function (rs) {
-            return rs.ok ? rs.text () : content;
+            return rs.ok ? rs.text () : content [index];
          }).then (function (text) {
-            if (B.get ('pending', 'idle') !== timer || B.get ('file', 'name') !== name || text === content) return again ();
-            if (content !== before || (B.get ('fileEdits') || []).some (function (edit) {return edit.file === name})) return again ();
-            content = text;
-            if (! /\.chat\.md$/.test (name) && c ('#file-editor')) {
+            if (B.get ('pending', index, 'idle') !== timer || B.get ('files', index, 'name') !== name || text === content [index]) return again ();
+            if (content [index] !== before || (B.get ('fileEdits') || []).some (function (edit) {return edit.file === name})) return again ();
+            content [index] = text;
+            var instance = editor [index];
+            if (! /\.chat\.md$/.test (name) && instance && c ('#file-editor-' + (index + 1))) {
                var lines = function (text) {
                   return text.match (/[^\n]*\n|[^\n]+$/g) || [];
                };
                var sentinel = {};
-               var diff = B.diff ([sentinel].concat (lines (editor.getValue ())), [sentinel].concat (lines (text)));
-               if (diff === false) editor.setValue (text);
-               else editor.operation (function () {
+               var diff = B.diff ([sentinel].concat (lines (instance.getValue ())), [sentinel].concat (lines (text)));
+               if (diff === false) instance.setValue (text);
+               else instance.operation (function () {
                   var line = 0, removed = 0, added = [];
                   dale.go (diff.slice (1).concat ([['keep']]), function (entry) {
                      if (entry [0] === 'rem') return removed++;
                      if (entry [0] === 'add') return added.push (entry [1]);
-                     if (removed || added.length) editor.replaceRange (added.join (''), {line: line, ch: 0}, {line: line + removed, ch: 0});
+                     if (removed || added.length) instance.replaceRange (added.join (''), {line: line, ch: 0}, {line: line + removed, ch: 0});
                      line += added.length + 1;
                      removed = 0;
                      added = [];
                   });
                });
             }
-            B.call (x, 'change', 'content');
+            else B.call (x, 'change', ['files', index, 'content']);
+            B.call (x, 'change', ['content', index]);
          }, again);
          B.call (x, 'get', '/project/message/' + lastId + '/' + filePath (name), function (x, error, rs) {
-            if (B.get ('pending', 'idle') !== timer || B.get ('file', 'name') !== name) return;
+            if (B.get ('pending', index, 'idle') !== timer || B.get ('files', index, 'name') !== name) return;
             if (error) return again ();
-            var head = content.match (new RegExp ('^əəə head ' + lastId + '\\n', 'im'));
-            var updated = head ? content.slice (0, head.index) + rs.body.message : content;
-            if (updated !== content) {
-               content = updated;
-               B.call (x, 'change', 'content');
+            var head = content [index].match (new RegExp ('^əəə head ' + lastId + '\\n', 'im'));
+            var updated = head ? content [index].slice (0, head.index) + rs.body.message : content [index];
+            if (updated !== content [index]) {
+               content [index] = updated;
+               B.call (x, 'change', ['content', index]);
             }
             appendMessages (x, name, rs.body.next, again);
          });
       }, 2000);
-      B.call (x, 'mset', ['pending', 'idle'], timer);
+      B.call (x, 'mset', ['pending', index, 'idle'], timer);
    }],
 
-   // Before views redraw: remember whether the chat was at the bottom, since large appends (tool calls) grow it by more than the threshold.
-   ['change', [/^(content|file)$/], {match: B.changeResponder, priority: 1001}, function (x) {
-      var messages = c ('.messages') [0];
-      B.call (x, 'mset', ['message', 'atBottom'], ! messages || messages.scrollHeight - messages.scrollTop - messages.clientHeight < 50);
+   // Before views redraw: remember whether each chat was at the bottom, since large appends (tool calls) grow it by more than the threshold.
+   ['change', [/^(content|files)$/], {match: B.changeResponder, priority: 1001}, function (x) {
+      dale.go ([0, 1], function (index) {
+         var messages = c ('#messages-' + (index + 1));
+         B.call (x, 'mset', ['messages', index, 'atBottom'], ! messages || messages.scrollHeight - messages.scrollTop - messages.clientHeight < 50);
+      });
    }],
 
-   ['change', [/^(content|file)$/], {match: B.changeResponder, priority: -1001}, function (x) {
-      var messages = c ('.messages') [0];
-      if (messages && B.get ('message', 'atBottom')) messages.scrollTop = messages.scrollHeight;
+   ['change', [/^(content|files)$/], {match: B.changeResponder, priority: -1001}, function (x) {
+      dale.go ([0, 1], function (index) {
+         var messages = c ('#messages-' + (index + 1));
+         if (messages && B.get ('messages', index, 'atBottom')) messages.scrollTop = messages.scrollHeight;
+      });
    }],
 
-   ['create', 'message', function (x, to, name, body) {
+   ['create', 'message', function (x, index, to, body) {
+      var name = B.get ('files', index, 'name');
       // On mobile, CodeMirror reads text the keyboard is still composing only after a delay: read it now and send what the editor shows.
-      if (editor && c ('#chat-editor')) {
-         editor.display.input.ensurePolled ();
-         body = editor.getValue ();
+      if (editor [index] && c ('#chat-editor-' + (index + 1))) {
+         editor [index].display.input.ensurePolled ();
+         body = editor [index].getValue ();
       }
-      if (B.get ('file', 'name') !== name) return;
+      if (! name) return;
       if (! (body || '').trim ()) return;
 
       to = (to || '').trim () || 'all';
@@ -1594,14 +1561,15 @@ B.mrespond ([
          to: to,
       }, function (x, error, rs) {
          if (error) return B.call (x, 'snackbar', 'error', 'There was a problem sending the message');
-         if (B.get ('file', 'name') !== name) return;
-         if (B.get ('message', 'body') === body) B.call (x, 'set', ['message', 'body'], '');
+         if (B.get ('files', index, 'name') !== name) return;
+         if (B.get ('messages', index, 'body') === body) B.call (x, 'set', ['messages', index, 'body'], '');
          B.call (x, 'read', 'project');
+         B.call (x, 'read', 'file', index);
       });
    }],
 
-   ['update', 'vibey', function (x, what) {
-      var tz = /^\s*timezone\s+([+-]?)(1[0-4]|\d)(?::([0-5]\d))?\s*$/m.exec (type (content) === 'string' ? content : '');
+   ['update', 'vibey', function (x, index, what) {
+      var tz = /^\s*timezone\s+([+-]?)(1[0-4]|\d)(?::([0-5]\d))?\s*$/m.exec (type (content [index]) === 'string' ? content [index] : '');
       var offset = tz ? (tz [1] === '-' ? -1 : 1) * (tz [2] * 60 + Number (tz [3] || 0)) : 0;
       var chat = what === 'access' ? 'vibey/access.chat.md' : 'vibey/cron-' + new Date (Date.now () + offset * 60000).toISOString ().slice (0, 10).replace (/-/g, '') + '.chat.md';
       B.call (x, 'post', '/project/message', {
@@ -1610,19 +1578,19 @@ B.mrespond ([
          to: 'shell',
       }, function (x, error) {
          if (error) return B.call (x, 'snackbar', 'error', 'There was a problem updating ' + what);
-         var files = B.get ('files') || [];
-         if (! dale.stop (files, true, function (f) {
+         var list = B.get ('list', 'items') || [];
+         if (! dale.stop (list, true, function (f) {
             return f.name === chat;
-         })) B.call (x, 'set', 'files', files.concat ([{name: chat, size: 0, mtime: teishi.time ()}]));
-         B.call (x, 'navigate', 'f/' + filePath (chat));
+         })) B.call (x, 'set', ['list', 'items'], list.concat ([{name: chat, size: 0, mtime: teishi.time ()}]));
+         B.call (x, 'open', 'file', chat);
          B.call (x, 'read', 'project');
       });
    }],
 
-   ['download', 'message', function (x, id) {
-      if (type (content) !== 'string') return;
+   ['download', 'message', function (x, index, id) {
+      if (type (content [index]) !== 'string') return;
       // base64 bodies are a single line, so the body ends at the first newline.
-      var message = content.match (new RegExp ('^əəə head ' + id + '\\n([\\s\\S]*?)^əəə body ' + id + '\\n([^\\n]*)', 'im'));
+      var message = content [index].match (new RegExp ('^əəə head ' + id + '\\n([\\s\\S]*?)^əəə body ' + id + '\\n([^\\n]*)', 'im'));
       if (! message || ! /^base64 1$/m.test (message [1])) return;
 
       var bytes = Uint8Array.from (atob (message [2]), function (character) {
@@ -1640,32 +1608,32 @@ B.mrespond ([
       }, 1000);
    }],
 
-   ['upload', 'message', function (x, files) {
-      var chat = B.get ('file', 'name');
+   ['upload', 'message', function (x, index, files) {
+      var chat = B.get ('files', index, 'name');
       if (! files || ! files.length || ! /\.chat\.md$/.test (chat || '')) return;
       files = Array.from (files); // Copy: the file input clears its live list right after this call.
 
       // Files go to everyone or as a reply: sending them to the shell or AI would start one run per file.
-      var to = (B.get ('message', 'to') || '').trim ();
+      var to = (B.get ('messages', index, 'to') || '').trim ();
       if (! /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test (to)) to = 'all';
 
       // Writes each file next to the chat as <chat>-<file name>, then posts one link per uploaded file, in the order picked, each after the previous one.
       B.call (x, 'upload', 'file', files, {
          cb: function (uploaded) {
-            var post = function (index) {
-               if (index === files.length) {
+            var post = function (n) {
+               if (n === files.length) {
                   B.call (x, 'read', 'project');
-                  if (B.get ('file', 'name') === chat) B.call (x, 'read', 'file');
+                  if (B.get ('files', index, 'name') === chat) B.call (x, 'read', 'file', index);
                   return;
                }
-               if (uploaded [index] === undefined) return post (index + 1);
+               if (uploaded [n] === undefined) return post (n + 1);
                B.call (x, 'post', '/project/message', {
-                  body: '[' + files [index].name.replace (/[\\[\]]/g, '\\$&') + '](<' + uploaded [index] + '>)',
+                  body: '[' + files [n].name.replace (/[\\[\]]/g, '\\$&') + '](<' + uploaded [n] + '>)',
                   file: chat,
                   to: to,
                }, function (x, error) {
-                  if (error) return B.call (x, 'snackbar', 'error', 'Could not post ' + files [index].name + ' to the chat');
-                  post (index + 1);
+                  if (error) return B.call (x, 'snackbar', 'error', 'Could not post ' + files [n].name + ' to the chat');
+                  post (n + 1);
                });
             };
             post (0);
@@ -1852,6 +1820,7 @@ css.style = [
    ['.icon-inherit i', {color: 'inherit'}],
    ['.vborderblue-border', {'border-color': css.colors.vborderblue}],
    ['.vgreen-border', {'border-color': css.colors.vgreen}],
+   ['.vmidblue-border', {'border-color': css.colors.vmidblue}],
    ['.outline-0:focus', {outline: 'none'}],
    ['.placeholder-vgray::placeholder', {color: css.colors.vgray, opacity: '1'}],
 
@@ -1942,7 +1911,7 @@ views.spinny = function (color) {
    }];
 }
 
-views.media = function (name, base64) {
+views.media = function (name, base64, index) {
    var type = {
       avif: 'image/avif',
       bmp: 'image/bmp',
@@ -1996,7 +1965,7 @@ views.media = function (name, base64) {
       ['p', {class: 'vgray'}, 'Your browser cannot display this PDF.'],
       ['button', {
          class: css.button,
-         onclick: B.ev ('download', 'file'),
+         onclick: B.ev ('download', 'file', index),
       }, 'Download PDF'],
    ]] : undefined;
    if (! element || ! fill) return element;
@@ -2068,7 +2037,7 @@ views.main = function () {
 
          // Header
          (function () {
-            if (inc (['files', 'login', 'projects'], view)) return;
+            if (inc (['list', 'login'], view)) return;
             return ['div', {
                class: 'absolute flex right-0 top-0',
                style: style ({
@@ -2094,9 +2063,9 @@ views.main = function () {
 
          // Dynamic view
          (function () {
-            var render = views [{files: 'inner', login: 'outer', projects: 'outer'} [view] || view];
+            var render = views [view];
             if (! render) return ['div'];
-            return ['div', {class: 'vh-100'}, [render (), view === 'login' ? views.login () : '']];
+            return ['div', {class: 'vh-100'}, render ()];
          }) (),
 
          // Snackbar
@@ -2134,7 +2103,7 @@ views.login = function () {
 
       var emailValid = user.email && user.email.match (/^(?=[A-Z0-9][A-Z0-9@._%+-]{5,253}$)[A-Z0-9._%+-]{1,64}@(?:(?=[A-Z0-9-]{1,63}\.)[A-Z0-9]+(?:-[A-Z0-9]+)*\.){1,8}[A-Z]{2,63}$/i);
 
-      return views.modal ({'aria-modal': 'true', onclick: B.ev ('navigate', 'projects'), role: 'dialog'}, [
+      return views.modal ({'aria-modal': 'true', onclick: B.ev ('navigate', 'home'), role: 'dialog'}, [
          ['h1', {class: 'f3 fw6 ma0 mb2 vnearwhite'}, 'Enter vibey'],
          ['div', {class: 'f4 fw5 light-blue mb2'}],
          ['div', {class: 'lh-copy mb4 vgray'}, user.loginLinkRequested ? 'Check your inbox for a login link.' : ''],
@@ -2485,208 +2454,8 @@ views.settings = function () {
 
 // *** PROJECTS ***
 
-// Visible projects in display order: pinned first, then the rest, each most recently active first. Public projects show only to anonymous users or when `show.public` is set.
-views.projectList = function () {
-   var pinned = B.get ('user', 'settings', 'pinned') || [];
-   var search = B.get ('search', 'project') || '';
-   var visible = dale.fil (B.get ('projects'), undefined, function (project) {
-      if ((B.get ('user', 'anonymous') || B.get ('show', 'public') || ! project.public) && (search !== search.toLowerCase () ? project.name : project.name.toLowerCase ()).indexOf (search) !== -1) return project;
-   });
-   return dale.fil (visible, undefined, function (project) {
-      if (inc (pinned, project.id)) return project;
-   }).concat (dale.fil (visible, undefined, function (project) {
-      if (! inc (pinned, project.id)) return project;
-   }));
-}
-
-views.outer = function () {
-   return B.view ([['mobile'], ['projects'], ['search', 'project'], ['show', 'public'], ['user']], function (mobile, projects, search, showPublic, user) {
-      user = user || {};
-      var pinned = (user.settings || {}).pinned || [];
-
-      var iconButton = function (icon, title, ev) {
-         return ['span', {
-            class: 'br2 f5 flex h2 items-center justify-center pointer w2',
-            onclick: ev,
-            title: title,
-         }, ['i', {class: 'bi bi-' + icon}]];
-      }
-
-      var account = ['div', {
-         class: 'flex items-center',
-         style: style ({gap: '0.75rem'}),
-      }, [
-         user.anonymous ? '' : ['button', {
-            class: 'bg-vblue bn br2 f5 pa2 ph3 pointer relative white',
-            onclick: B.ev ('navigate', 'settings'),
-            title: 'Settings',
-         }, [['i', {class: 'bi bi-wrench-adjustable'}], views.tooltip ('9', 'below')]],
-         user.mode === 'local' ? '' : ['button', {
-            class: css.button.replace ('white', 'vdeepnavy') + ' bg-vpurple f5 pa2 ph3',
-            onclick: user.anonymous ? B.ev ('navigate', 'login') : B.ev ('logout', []),
-            title: user.email || '',
-         }, [
-            ['i', {class: 'bi bi-person-walking mr1'}],
-            user.anonymous ? 'Login' : 'Logout'
-         ]],
-      ]];
-
-      var logo = ['a', {
-         class: 'db',
-         href: 'https://hivibey.com',
-      }, ['img', {
-         alt: 'vibey',
-         class: 'bg-vmidnight db',
-         src: '/favicon.svg',
-         style: style ({
-            'border-radius': mobile ? '0.75rem' : '1.125rem',
-            height: mobile ? '3rem' : '5rem',
-            padding: mobile ? '0.5rem' : '0.875rem',
-            width: mobile ? '3.375rem' : '5.625rem',
-         }),
-      }]];
-
-      var columns = mobile ? 'minmax(0, 1fr)' : 'repeat(4, minmax(0, 1fr))';
-      var userColor = 'hsla(' + dale.acc ((user.email || '').split (''), 0, function (a, b) {return a + b.charCodeAt (0)}) % 360 + ', 70%, 50%, 0.2)';
-      var publicOn = user.anonymous || showPublic;
-
-      return ['div', {
-         class: 'bg-vdeepnavy border-box min-vh-100 vnearwhite',
-         style: style ({
-            display: 'grid',
-            gap: mobile ? '1rem' : '1.5rem',
-            'grid-template-columns': mobile ? 'minmax(0, 1fr)' : '8rem minmax(0, 1fr) 14rem',
-            'grid-template-rows': mobile ? 'auto 1fr' : '1fr',
-            padding: mobile ? '1rem' : '1.5rem',
-         }),
-      }, [
-         mobile ? ['div', {class: 'flex items-center justify-between'}, [logo, account]] : ['div', [logo]],
-
-         // Projects column
-         ['div', {
-            class: 'ba border-box br3 bw2 flex flex-column ' + (mobile ? 'pa3' : 'pa4') + ' vgreen-border',
-            style: style ({'background-color': userColor}),
-         }, [
-            ['div', {
-               class: 'flex-auto',
-               style: style ({
-                  'align-content': 'start',
-                  display: 'grid',
-                  gap: '1.5rem',
-                  'grid-template-columns': columns,
-               }),
-            }, projects === undefined ? [] : dale.go (views.projectList (), function (project, index) {
-               var isPinned = inc (pinned, project.id);
-               var owned = project.owner === user.id;
-               return ['div', {
-                  class: 'border-box br3 flex flex-column justify-between pa3 pointer project-tile relative ' + views.projectColor (project.name),
-                  onclick: B.ev ('navigate', 'files/' + project.id),
-                  style: style ({
-                     'animation-delay': Math.min (index, 24) * 0.08 + 's',
-                     'min-height': '7rem',
-                  }),
-               }, [
-                  index < 5 ? views.tooltip (index + 1) : '',
-                  // Projects owned by someone else show as username/name.
-                  ['span', {
-                     class: 'f4 fw6',
-                     style: style ({'overflow-wrap': 'anywhere'}),
-                  }, (project.ownerUsername && project.owner !== (user.id || 'local') ? project.ownerUsername + '/' : '') + project.name],
-                  ['div', {class: 'flex items-center justify-between mt3'}, [
-                     ['span', {class: 'f6 o-70'}, project.last ? ago (project.last) : ''],
-                     user.anonymous ? '' : ['div', {
-                        class: 'flex items-center',
-                        onclick: B.ev ('stop', 'propagation', {raw: 'event'}),
-                        style: style ({gap: '0.25rem'}),
-                     }, [
-                        owned ? iconButton ('pencil', 'Rename', B.ev ('set', ['edit', 'project'], {id: project.id, name: project.name})) : '',
-                        owned ? iconButton ('trash', 'Delete', B.ev ('remove', 'project', project)) : '',
-                        iconButton (isPinned ? 'pin-angle-fill' : 'pin-angle', isPinned ? 'Unpin' : 'Pin', B.ev ('pin', 'project', project.id)),
-                     ]],
-                  ]],
-               ]];
-            })],
-
-            // Creation tile and search
-            ['div', {
-               class: 'bottom-0 flex flex-column pv3 sticky',
-               style: style ({
-                  background: 'linear-gradient(' + userColor + ', ' + userColor + '), ' + css.colors.vdeepnavy,
-                  gap: '1rem',
-               }),
-            }, [
-               user.anonymous ? '' : ['div', {
-                  style: style ({
-                     display: 'grid',
-                     gap: '1.5rem',
-                     'grid-template-columns': columns,
-                  }),
-               }, ['div', {
-                  class: 'bg-vgreen border-box br3 f4 flex fw6 items-center justify-center pa3 pointer relative vdeepnavy',
-                  onclick: B.ev ('start', 'project'),
-                  style: style ({
-                     gap: '0.5rem',
-                     'grid-column': mobile ? '1' : '4',
-                  }),
-               }, [views.tooltip ('E'), ['i', {class: 'bi bi-plus-lg'}], 'Create project']]],
-               ['div', {
-                  class: 'flex items-center',
-                  style: style ({gap: '1rem'}),
-               }, [
-                  ['div', {class: 'flex-auto relative'}, [
-                     views.tooltip ('S'),
-                     ['i', {class: 'absolute bi bi-search left-1 project-input-icon vmidblue'}],
-                     ['input', {
-                        class: 'ba bg-vnavy border-box br3 f5 outline-0 pv3 vborderblue-border vlightblue w-100',
-                        id: 'search-project',
-                        oninput: B.ev ('set', ['search', 'project']),
-                        placeholder: 'Search projects',
-                        style: style ({
-                           'padding-left': '2.75rem',
-                           'padding-right': '1rem',
-                        }),
-                        type: 'text',
-                        value: search || '',
-                     }],
-                  ]],
-                  ['button', {
-                     'aria-checked': publicOn ? 'true' : 'false',
-                     class: 'ba bg-vnavy border-box br3 f5 flex fw6 items-center nowrap ' + (user.anonymous ? 'o-60' : 'pointer') + ' ph3 self-stretch ' + (publicOn ? 'vgreen vgreen-border' : 'vborderblue-border vlightblue'),
-                     disabled: !! user.anonymous,
-                     onclick: B.ev ('set', ['show', 'public'], ! showPublic),
-                     role: 'switch',
-                     style: style ({transition: 'border-color 0.2s, color 0.2s'}),
-                     type: 'button',
-                  }, [
-                     ['span', {
-                        class: 'border-box relative',
-                        style: style ({
-                           border: '0.125rem solid currentColor',
-                           'border-radius': '1rem',
-                           height: '1.5rem',
-                           'margin-right': '0.625rem',
-                           width: '2.5rem',
-                        }),
-                     }, ['span', {
-                        class: 'absolute',
-                        style: style ({
-                           background: 'currentColor',
-                           'border-radius': '50%',
-                           height: '0.875rem',
-                           left: '0.1875rem',
-                           top: '0.1875rem',
-                           transform: publicOn ? 'translateX(1rem)' : 'none',
-                           transition: 'transform 0.2s',
-                           width: '0.875rem',
-                        }),
-                     }]],
-                     'Show public',
-                  ]],
-               ]],
-            ]],
-         ]],
-
-         mobile ? '' : ['div', {class: 'flex items-start justify-end'}, [account]],
+views.projectModals = function () {
+   return ['div', [
 
          // Subscription modal
          B.view ([['show', 'subscribe'], ['user', 'subscriptionRequest']], function (subscribe, subscriptionRequest) {
@@ -2749,7 +2518,7 @@ views.outer = function () {
          }),
 
          // Project creation modal
-         B.view ([['engines'], ['new', 'project']], function (engines, newProject) {
+         B.view ([['engines'], ['new', 'project'], ['user'], ['list', 'projects']], function (engines, newProject, user, projects) {
             if (newProject === undefined) return ['div'];
 
             var randomName = function () {
@@ -2823,7 +2592,7 @@ views.outer = function () {
          }),
 
          // Edit project modal
-         B.view (['edit', 'project'], function (editProject) {
+         B.view ([['edit', 'project'], ['list', 'projects']], function (editProject, projects) {
             if (! editProject) return ['div'];
 
             var allowEdit = (function () {
@@ -2860,19 +2629,18 @@ views.outer = function () {
                } [allowEdit]]
             ]);
          }),
-      ]];
-   });
+   ]];
 }
 
 // *** FILES ***
 
 // Rewrites relative paths in rendered markdown, resolving them against `folder` (a doc's folder, or '' for the project root): srcs load through the file endpoint and hrefs open the file in vibey. Links to images, audio and video also show the media; images and video fit the visible area (cqh falls back to the viewport outside the chat). Used by doc views and chat messages.
-var localPaths = function (html, folder) {
+var localPaths = function (html, folder, tile) {
    var fit = 'max-height: calc(100cqh - 6rem)';
    return html.replace (/<img\b/gi, '<img class="mw-100" style="' + fit + '"').replace (/(<a\b[^>]*?\bhref="((?![a-z][a-z0-9+.-]*:|\/|#)[^"]*\.(avif|bmp|gif|jpe?g|m4a|mov|mp3|mp4|ogg|png|wav|webm|webp))"[^>]*>)([\s\S]*?)<\/a>/gi, function (match, open, href, extension, text) {
       // Players go after the link, so clicking their controls doesn't follow it.
       if (/^(m4a|mp3|ogg|wav)$/i.test (extension)) return match + '<audio class="db mt2 mw-100" controls src="' + href + '"></audio>';
-      if (/^(mov|mp4|webm)$/i.test (extension)) return match + '<video autoplay class="db mt2 mw-100" controls loop src="' + href + '" style="' + fit + '"></video>';
+      if (/^(mov|mp4|webm)$/i.test (extension)) return match + '<video ' + (tile ? '' : 'autoplay ') + 'class="db mt2 mw-100" controls loop ' + (tile ? 'preload="none" ' : '') + 'src="' + href + '" style="' + fit + '"></video>';
       return open + text + '<img alt="' + text.replace (/<[^>]*>/g, '').replace (/"/g, '&quot;') + '" class="db mt2 mw-100" src="' + href + '" style="' + fit + '"></a>';
    }).replace (/(<(a|audio|img|video)\b[^>]*?\b(?:href|src)=")(?![a-z][a-z0-9+.-]*:|\/|#)([^"]*)"/gi, function (match, prefix, tag, src) {
       var parts = folder ? folder.split ('/') : [];
@@ -2881,7 +2649,7 @@ var localPaths = function (html, folder) {
          if (part === '..') parts.pop ();
          else if (part !== '.' && part !== '') parts.push (part);
       });
-      if (tag.toLowerCase () === 'a') return prefix + '#/f/' + filePath (parts.join ('/')) + '"';
+      if (tag.toLowerCase () === 'a') return prefix + '#/f/#lp/' + filePath (parts.join ('/')) + '"';
       return prefix + '/f/' + filePath (parts.join ('/')) + '"';
    });
 }
@@ -2905,875 +2673,1115 @@ views.pane = function (paneClass, contents) {
    });
 }
 
-views.inner = function () {
-
-   var iconAndName = function (name, label) {
-      if (name.match (/^APP:\d+$/)) return [['i', {class: 'bi bi-window mr1 vlightblue'}], 'Port ' + name.slice (4)];
-      var parts = (label || name).split ('/');
-      var styled = [];
-      dale.go (parts, function (part, index) {
-         if (index > 0) styled.push (['span', {class: 'vgray'}, ' / ']);
-         styled.push (part);
-      });
-      if (name.match (/\.chat\.md$/)) return [['i', {class: 'bi bi-chat-left-dots mr1 vpurple'}], styled];
-      if (name.match (/\.md$/)) return [['i', {class: 'bi bi-file-text mr1 vlightblue'}], styled];
-      if (name.match (/\.pdf$/i)) return [['i', {class: 'bi bi-file-earmark-pdf mr1 vbrick'}], styled];
-      if (name.match (/\.(avif|bmp|gif|heic|ico|jpe?g|png|svg|webp)$/i)) return [['i', {class: 'bi bi-image mr1 vgreen'}], styled];
-      if (name.match (/\.(avi|m4v|mkv|mov|mp4|ogv|webm)$/i)) return [['i', {class: 'bi bi-film mr1 vorange'}], styled];
-      return styled;
-   }
-
-   var pane = views.pane;
-
-   return B.view ([['mobile'], ['project', 'name'], ['project', 'read']], function (mobile, name, read) {
-      if (name === undefined) return ['div', {
-         class: 'bg-vmidnight flex flex-wrap items-center justify-center overflow-hidden vh-100',
-         style: style ({gap: '2rem'}),
-      }, dale.go (dale.times (80), () => views.spinny ())];
-
-      var project = {name, read};
-
-      return ['div', {
-         class: views.projectColor (project.name) + ' border-box flex flex-column overflow-hidden vh-100',
-         style: style ({
-            padding: mobile ? '0' : '0.75rem 1.5rem 0 1.5rem',
-         }),
-      }, [
-         ['style', [
-            ['.CodeMirror', {
-               'background-color': css.colors.vnavy,
-               'border-radius': '1.125rem',
-               color: css.colors.vnearwhite,
-               'font-family': 'Menlo, "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace',
-               height: '100%',
-            }],
-            ['.CodeMirror-lines', {
-               padding: '0.75rem 0',
-            }],
-            ['.CodeMirror pre.CodeMirror-line, .CodeMirror pre.CodeMirror-line-like', {
-               padding: '0 0.75rem',
-            }],
-            ['.CodeMirror-cursor', {
-               'border-left-color': css.colors.vnearwhite,
-            }],
-            ['.CodeMirror-gutters', {
-               'background-color': css.colors.vnavy,
-               'border-right': '0.0625rem solid ' + css.colors.vborderblue,
-            }],
-            ['.CodeMirror .CodeMirror-selected, .CodeMirror-focused .CodeMirror-selected', {
-               'background-color': css.colors.vhighlightblue,
-            }],
-            ['.CodeMirror .content-search-current', {
-               'border-radius': '0.125rem',
-               outline: '0.125rem solid ' + css.colors.vnearwhite,
-            }],
-            ['.CodeMirror .content-search-match', {
-               'background-color': css.colors.vorange,
-               color: css.colors.vblack,
-            }],
-            ['.CodeMirror-linenumber', {
-               color: css.colors.vgray,
-            }],
-            ['.cm-s-default .cm-comment, .cm-s-default .cm-quote', {
-               color: css.colors.vgray,
-            }],
-            ['.cm-s-default .cm-keyword, .cm-s-default .cm-atom', {
-               color: css.colors.vpurple,
-            }],
-            ['.cm-s-default .cm-number, .cm-s-default .cm-string-2', {
-               color: css.colors.vorange,
-            }],
-            ['.cm-s-default .cm-string', {
-               color: css.colors.vgreen,
-            }],
-            ['.cm-s-default .cm-def, .cm-s-default .cm-header, .cm-s-default .cm-link', {
-               color: css.colors.vlightblue,
-            }],
-            ['.cm-s-default .cm-variable, .cm-s-default .cm-operator', {
-               color: css.colors.vnearwhite,
-            }],
-            ['.cm-s-default .cm-variable-2, .cm-s-default .cm-property, .cm-s-default .cm-attribute', {
-               color: css.colors.vlightblue,
-            }],
-            ['.cm-s-default .cm-variable-3, .cm-s-default .cm-type, .cm-s-default .cm-builtin', {
-               color: css.colors.vpurple,
-            }],
-            ['.cm-s-default .cm-tag, .cm-s-default .cm-meta, .cm-s-default .cm-qualifier', {
-               color: css.colors.vorange,
-            }],
-            ['.cm-s-default .cm-bracket', {
-               color: css.colors.vnearwhite,
-            }],
-            ['.cm-s-default .cm-error', {
-               color: css.colors.vred,
-            }],
-         ]],
-         // In full screen, the right pane covers the window; the left pane stays rendered underneath.
-         B.view (['file', 'full'], function (full) {
-            return ['style', full ? [
-               ['#panes > :first-child .tooltip', {display: 'none'}],
-               // Offsets match the outer container's padding, so the project color still frames the pane.
-               ['#panes > :last-child', {
-                  bottom: 0,
-                  left: '0.5rem',
-                  position: 'fixed',
-                  right: '0.5rem',
-                  top: '0.75rem',
-               }],
-            ] : []];
-         }),
-         // On mobile, only one pane shows at a time; both stay rendered, so switching keeps the editor and scroll positions.
-         B.view (['show', 'pane'], function (pane) {
-            return ['style', mobile ? [
-               ['#panes > ' + (pane === 'right' ? ':first-child' : ':last-child'), {
-                  display: 'none',
-               }],
-            ] : []];
-         }),
-         ['div', {
-            id: 'panes',
+views.list = function () {
+   return B.view ([['mobile'], ['project', 'name'], ['project', 'read'], ['files', 0, 'name'], ['files', 1, 'name'], ['files', 0, 'full'], ['files', 1, 'full'], ['user', 'id'], ['project', 'pseudo'], ['project', 'id']], function (mobile, project, read, first, second, firstFull, secondFull, userId, pseudo, projectId) {
+      var all, previews, search, folder, prefix;
+      var names = [first, second];
+      // On mobile, an open file always takes the full pane.
+      var full = firstFull ? 0 : secondFull ? 1 : mobile && (first || second) ? (first ? 0 : 1) : undefined;
+      var refresh = function () {
+         all = dale.fil (B.get ('list', 'items'), undefined, function (file) {
+            if (! B.get ('show', 'chats') || /\.chat\.md$/.test (file.name)) return file;
+         });
+         previews = B.get ('list', 'previews') || {};
+         search = B.get ('search', 'list', 'query');
+         folder = B.get ('search', 'list', 'folder') ? B.get ('search', 'list', 'folder').split ('/') : [];
+         prefix = B.get ('search', 'list', 'folder') ? B.get ('search', 'list', 'folder') + '/' : '';
+      };
+      refresh ();
+      var list = function () {
+         var projects = prefix || B.get ('show', 'chats') || ! B.get ('list', 'projects') ? [] : (pseudo === 'public' ? [] : [{id: 'public', name: 'public'}]).concat (B.get ('list', 'projects'));
+         return dale.fil (projects, undefined, function (other) {
+            if (! search || (search !== search.toLowerCase () ? other.name : other.name.toLowerCase ()).indexOf (search) !== -1) return {... other, project: true};
+         }).concat (prefix || B.get ('show', 'chats') ? [] : dale.go (B.get ('apps') || [], function (port) {
+            return {app: true, name: 'APP:' + port};
+         })).concat (search ? dale.fil (all, undefined, function (file) {
+            if (file.name.indexOf (prefix) === 0 && (search !== search.toLowerCase () ? file.name : file.name.toLowerCase ()).indexOf (search) !== -1) return file;
+         }) : group (prefix));
+      };
+      var icon = function (name) {
+         return dale.stopNot ([
+            [/^APP:\d+$/, 'bi-window'],
+            [/\.chat\.md$/, 'bi-chat-left-dots'],
+            [/\.md$/, 'bi-file-text'],
+            [/\.pdf$/i, 'bi-file-earmark-pdf'],
+            [/\.(avif|bmp|gif|heic|ico|jpe?g|png|svg|webp)$/i, 'bi-image'],
+            [/\.(avi|m4v|mkv|mov|mp4|ogv|webm)$/i, 'bi-film'],
+            [/\.(flac|m4a|mp3|ogg|wav)$/i, 'bi-music-note-beamed'],
+            [/\.html?$/i, 'bi-filetype-html'],
+            [/\.css$/i, 'bi-filetype-css'],
+            [/\.json$/i, 'bi-filetype-json'],
+            [/\.(csv|tsv|xlsx?)$/i, 'bi-file-earmark-spreadsheet'],
+            [/\.(db|sqlite3?)$/i, 'bi-database'],
+            [/\.(7z|gz|rar|tar|tgz|zip)$/i, 'bi-file-earmark-zip'],
+            [/\.(c|cpp|go|java|js|jsx|mjs|php|py|rb|rs|sh|sql|ts|tsx)$/i, 'bi-file-earmark-code'],
+            [/\.(log|txt)$/i, 'bi-file-earmark-text'],
+         ], undefined, function (pair) {
+            if (pair [0].test (name)) return pair [1];
+         }) || (previews [name] === false ? 'bi-file-earmark-binary' : 'bi-file-earmark');
+      };
+      var group = function (prefix) {
+         return dale.acc (all, [], function (items, file) {
+            if (file.name.indexOf (prefix) !== 0) return items;
+            var rest = file.name.slice (prefix.length);
+            if (rest.indexOf ('/') === -1) return items.concat (file);
+            var name = prefix + rest.split ('/') [0];
+            var folder = dale.stopNot (items, undefined, function (item) {
+               if (item.folder && item.name === name) return item;
+            });
+            if (! folder) items.push (folder = {count: 0, folder: true, mtime: file.mtime, name: name, size: 0});
+            folder.count++;
+            folder.size += file.size;
+            if (new Date (file.mtime) > new Date (folder.mtime)) folder.mtime = file.mtime;
+            return items;
+         });
+      };
+      var show = function (name, text, big) {
+         return /\.mp4$/i.test (name) ? ['video', {
+            class: 'bg-black-10 br2 flex-auto',
+            muted: true,
+            playsinline: true,
+            preload: 'metadata',
+            src: '/f/' + filePath (name) + '#t=0.1',
             style: style ({
-               display: 'grid',
-               flex: 1,
-               gap: '1.5rem',
-               'grid-template-columns': mobile ? 'minmax(0, 1fr)' : 'minmax(0, 23.6fr) minmax(0, 76.4fr)',
-               'grid-template-rows': 'minmax(0, 1fr)',
-               'min-height': 0,
+               'min-width': '0',
+               'object-fit': big ? 'contain' : 'cover',
+               'pointer-events': 'none',
+            }),
+         }] : /\.(avif|bmp|gif|jpe?g|png|svg|webp)$/i.test (name) ? ['img', {
+            alt: name,
+            class: 'bg-black-10 br2 flex-auto',
+            loading: 'lazy',
+            src: '/f/' + filePath (name),
+            style: style ({
+               'min-width': '0',
+               'object-fit': big ? 'contain' : 'cover',
+            }),
+         }] : text === false ? ['div', {class: 'bg-black-10 br2 flex-auto overflow-hidden relative'}, [
+            ['pre', {
+               class: 'absolute absolute--fill code f7 lh-copy ma0 o-40 pa2',
+               style: style ({
+                  'white-space': 'pre-wrap',
+                  'word-break': 'break-all',
+               }),
+            }, dale.go (dale.times (12), function () {
+               return dale.go (name.split (''), function (character) {
+                  return ('0000000' + character.charCodeAt (0).toString (2)).slice (-8);
+               }).join (' ');
+            }).join (' ')],
+            ['div', {class: 'absolute absolute--fill flex items-center justify-center'}, ['i', {
+               class: 'bi bi-file-earmark-binary-fill f1',
+            }]],
+         ]] : text == null ? ['div', {class: 'bg-black-10 br2 flex flex-auto items-center justify-center'}, views.spinny ('white')] : /\.html?$/i.test (name) && big ? ['div', {class: 'bg-white br2 flex-auto relative'}, ['iframe', {
+            class: 'absolute bn h-100 left-0 top-0 w-100',
+            sandbox: 'allow-scripts',
+            srcdoc: text,
+            title: name,
+         }]] : /\.html?$/i.test (name) ? ['div', {class: 'bg-white br2 flex-auto overflow-hidden relative'}, ['iframe', {
+            class: 'absolute bn left-0 top-0',
+            sandbox: 'allow-scripts',
+            srcdoc: text || '',
+            style: style ({
+               height: '400%',
+               'pointer-events': 'none',
+               transform: 'scale(0.25)',
+               'transform-origin': '0 0',
+               width: '400%',
+            }),
+            tabindex: '-1',
+            title: name,
+         }]] : /\.chat\.md$/.test (name) ? ['div', {
+            class: 'bg-vdeepnavy br2 flex flex-auto flex-column-reverse lh-copy pa2 tile-chat vnearwhite ' + (big ? 'f6 ' : 'f7 ') + (mobile && ! big ? 'overflow-hidden' : 'overflow-y-auto'),
+            opaque: true,
+            style: style ({
+               'overscroll-behavior': 'contain',
+            }),
+         }, ['div', dale.go ((text || '').split (/^əəə head [0-9a-f-]{36}\n/im), function (message, index) {
+            var body = message.match (/^əəə body [0-9a-f-]{36}\n/im);
+            if (index > 0 && ! body) return;
+            var head = body ? message.slice (0, body.index) : '';
+            if (/^from systemPrompt$/m.test (head)) return;
+            var from = (head.match (/^from (.+)$/m) || ['', '']) [1];
+            var to = (head.match (/^to (.+)$/m) || ['', '']) [1];
+            var said = (body ? message.slice (body.index + body [0].length) : message).trim ();
+            if (! said) return;
+            return ['div', {
+               class: 'mb2 relative',
+               style: style ({
+                  padding: '0.375rem 0.5rem',
+               }),
+            }, [
+               ['div', {
+                  class: 'absolute absolute--fill br3 ' + views.projectColor (from),
+                  style: style ({
+                     opacity: '0.12',
+                     'pointer-events': 'none',
+                  }),
+               }],
+               from ? ['span', {class: 'br1 code dib fw7 mb1 ph1 relative ' + views.projectColor (from)}, from === userId ? 'you' : from] : '',
+               ['div', {
+                  class: 'relative' + (from === 'shell' || to === 'shell' || /^ai-/.test (from) ? ' code' : ''),
+                  style: style ({
+                     'overflow-wrap': 'anywhere',
+                  }),
+               }, /^base64 1$/m.test (head) ? [['i', {class: 'bi bi-paperclip mr1'}], (head.match (/^name (.+)$/m) || ['', 'file']) [1]] : from === 'shell' || to === 'shell' ? ['pre', {class: 'code ma0'}, big ? said : said.slice (0, 300)] : ['LITERAL', localPaths (marked.parse (said, {breaks: true}), '', true)]],
+            ]];
+         })]] : /\.md$/i.test (name) ? ['div', {
+            class: 'bg-vdeepnavy br2 flex-auto lh-copy pa2 vgray ' + (big ? 'f6 ' : 'f7 ') + (mobile && ! big ? 'overflow-hidden' : 'overflow-y-auto'),
+            opaque: true,
+            style: style ({
+               'overscroll-behavior': 'contain',
+            }),
+         }, ['LITERAL', localPaths (marked.parse (text || '', {breaks: true}), name.split ('/').slice (0, -1).join ('/'), true)]] : ['pre', {
+            class: 'bg-vnavy br2 code flex-auto lh-copy ma0 pa2 vnearwhite ' + (big ? 'f6 ' : 'f7 ') + (mobile && ! big ? 'overflow-hidden' : 'overflow-y-auto'),
+            style: style ({
+               'overscroll-behavior': 'contain',
+               'white-space': 'pre-wrap',
+            }),
+         }, text || ''];
+      };
+      var card = function (file, index, small) {
+         var preview = previews [file.name];
+         var tileIcon = file.project ? (file.id === 'public' ? 'bi-globe' : 'bi-box') : file.folder ? 'bi-folder' : icon (file.name);
+         return ['div', {
+            class: 'bg-vnavy br3 dim flex flex-column flex-shrink-0 overflow-hidden pointer shadow-4 vlightblue' + (small ? '' : ' project-tile'),
+            onclick: B.ev (['stop', 'propagation', {raw: 'event'}], file.project ? ['navigate', 'files/' + file.id] : file.folder ? ['go', 'list', {
+               folder: file.name,
+               search: '',
+            }] : ['open', 'file', file.name]),
+            style: style ({
+               'animation-delay': Math.min (index, 24) * 0.04 + 's',
+               border: (small ? '0.125rem' : '0.1875rem') + ' solid ' + css.colors [views.projectColor (file.name, true)],
+               height: mobile && ! small ? 'calc((100vw - 2rem) * 8 / 21)' : (small ? 5 : 11) / (mobile ? 2 : 1) + 'rem',
             }),
          }, [
-            // Left pane
-            pane ('overflow-hidden', function () {return [
-               B.view (['recent', 'projects'], function (projects) {
+            ['div', {
+               class: 'flex flex-auto',
+               style: style ({
+                  'min-height': '0',
+                  'min-width': '0',
+               }),
+            }, [
+               file.project ? ['div', {class: 'bg-black-10 br2 f2 flex flex-auto items-center justify-center relative'}, [
+                  ['i', {class: 'bi ' + tileIcon}],
+                  file.owner === userId ? ['div', {
+                     class: 'absolute bottom-0 f5 flex pa2 right-0',
+                     onclick: B.ev ('stop', 'propagation', {raw: 'event'}),
+                     style: style ({
+                        gap: '0.75rem',
+                     }),
+                  }, [
+                     ['i', {
+                        class: 'bi bi-pencil dim pointer',
+                        onclick: B.ev ('set', ['edit', 'project'], {id: file.id, name: file.name}),
+                        title: 'Rename',
+                     }],
+                     file.id === 'vibey-host' ? '' : ['i', {
+                        class: 'bi bi-trash dim pointer',
+                        onclick: B.ev ('remove', 'project', file),
+                        title: 'Delete',
+                     }],
+                  ]] : '',
+               ]] : file.app ? ['div', {class: 'bg-black-10 br2 f2 flex flex-auto items-center justify-center'}, ['i', {class: 'bi bi-window'}]] : file.folder && small ? ['div', {class: 'bg-black-10 br2 f2 flex flex-auto items-center justify-center'}, ['i', {class: 'bi bi-folder-fill'}]] : file.folder ? ['div', {
+                  class: 'bg-black-10 br2 flex flex-auto flex-column pa1 ' + (mobile ? 'overflow-hidden' : 'overflow-y-auto'),
+                  style: style ({
+                     gap: '0.25rem',
+                     'overscroll-behavior': 'contain',
+                  }),
+               }, dale.go (group (file.name + '/'), function (child) {
+                  return card (child, 0, true);
+               })] : show (file.name, preview),
+            ]],
+            ['div', {
+               class: 'flex flex-shrink-0 items-center ' + (small ? 'ph1 ' : 'ph2 pv1 ') + views.projectColor (file.name),
+               style: style ({
+                  gap: '0.5rem',
+               }),
+            }, [
+               ['div', {
+                  class: (small ? 'f7' : 'f6') + ' flex-auto fw7 truncate',
+                  title: file.name,
+               }, [
+                  ['i', {class: 'bi mr1 ' + tileIcon}],
+                  file.project ? (file.ownerUsername && file.owner !== userId ? file.ownerUsername + '/' : '') + file.name : (small ? file.name.split ('/').pop () : file.name.slice (prefix.length)) + (file.folder ? '/' : ''),
+                  /\.chat\.md$/.test (file.name) ? B.view ([['pending', 0, 'messages'], ['pending', 1, 'messages']], function (first, second) {
+                     return ['span', (first || []).concat (second || []).some (function (k) {return k.indexOf (file.name) !== -1;}) ? ['span', {class: 'dib ml1', style: style ({transform: 'scale(0.75)'})}, views.spinny ('vnearwhite')] : ''];
+                  }) : '',
+               ]],
+               ['div', {
+                  class: 'f7 flex-shrink-0 o-70',
+                  style: style ({
+                     'font-size': small ? '0.625rem' : undefined,
+                  }),
+               }, file.project ? (file.last ? ago (file.last) : 'Public projects') : file.app ? 'Running app' : (file.folder ? file.count + (file.count === 1 ? ' file' : ' files') + ' · ' : '') + size (file.size) + ' · ' + ago (file.mtime)],
+            ]],
+         ]];
+      };
+      return ['div', {class: css.join ('flex overflow-hidden vh-100', mobile ? 'flex-column' : '')}, [
+         ['style', views.editorStyle],
+         ['style', [
+            ['.tile-chat h1, .tile-chat h2, .tile-chat h3, .tile-chat h4', {
+               'font-size': '1em',
+               margin: '0.25em 0',
+            }],
+            ['.tile-chat p', {
+               margin: '0.25em 0',
+            }],
+            ['.tile-chat pre', {
+               'white-space': 'pre-wrap',
+            }],
+         ]],
+         mobile ? '' : ['div', {
+            class: 'bg-vdeepnavy flex flex-column flex-shrink-0 items-center pa2 self-start top-0 vh-100 z-999',
+            style: style ({
+               gap: '0.75rem',
+               position: 'sticky',
+               width: '4.5rem',
+            }),
+         }, [
+            ['a', {
+               class: 'db dim',
+               href: 'https://hivibey.com',
+               title: 'vibey',
+            }, ['img', {
+               alt: 'vibey',
+               class: 'bg-vmidnight br3 db pa2',
+               src: '/favicon.svg',
+               style: style ({
+                  height: '3rem',
+                  width: '3rem',
+               }),
+            }]],
+            ['div', {
+               class: 'br3 dim flex items-end justify-center pointer vlightblue',
+               onclick: B.ev ('navigate', 'home'),
+               style: style ({
+                  height: '3rem',
+                  width: '3rem',
+               }),
+               title: 'Home',
+            }, [
+               ['i', {class: 'bi bi-house-fill f3 lh-solid'}],
+               ['i', {class: 'bi bi-tree-fill f5 lh-solid vgreen'}],
+            ]],
+            B.get ('user', 'anonymous') ? ['div', {
+               class: 'br3 dim f3 flex items-center justify-center pointer vlightblue',
+               onclick: B.ev ('navigate', 'login'),
+               style: style ({
+                  height: '3rem',
+                  width: '3rem',
+               }),
+               title: 'Login',
+            }, ['i', {class: 'bi bi-person-walking'}]] : ['div', {
+               class: 'br3 dim f3 flex items-center justify-center pointer vlightblue',
+               onclick: B.ev ('navigate', 'settings'),
+               style: style ({
+                  height: '3rem',
+                  width: '3rem',
+               }),
+               title: 'Settings',
+            }, ['i', {class: 'bi bi-wrench-adjustable'}]],
+            B.view (['recent', 'projects'], function (projects) {
+               return ['div', {
+                  class: 'flex flex-column mt3',
+                  style: style ({
+                     gap: '0.75rem',
+                  }),
+               }, dale.go ((projects || []).slice (0, 3), function (other) {
                   return ['div', {
-                     class: 'flex flex-shrink-0 mb3',
+                     class: 'br3 dim f5 flex fw7 items-center justify-center pointer ' + views.projectColor (other.name),
+                     onclick: B.ev ('navigate', 'files/' + other.id),
+                     style: style ({
+                        height: '3rem',
+                        width: '3rem',
+                     }),
+                     title: other.name,
+                  }, dale.go (other.name.split (/[^a-zA-Z0-9]+/).slice (0, 3), function (word) {
+                     return word.charAt (0).toUpperCase ();
+                  }).join ('')];
+               })];
+            }),
+         ]],
+         ['div', {
+            class: 'flex flex-auto flex-column',
+            style: style ({
+               'min-height': '0',
+               'min-width': '0',
+            }),
+         }, [
+            B.view ([['search', 'list', 'folder'], ['search', 'list', 'query'], ['show', 'chats']], function () {
+               refresh ();
+               return ['div', {class: 'bg-vdeepnavy flex-shrink-0 pa3'}, [
+                  ['div', {
+                     class: css.join ('f5 flex fw6 items-center vlightblue', full !== undefined ? '' : 'mb3'),
                      style: style ({
                         gap: '0.5rem',
+                        'min-width': '0',
                      }),
-                  }, dale.go ([0, 1, 2], function (i) {
-                     var other = (projects || []) [i];
-                     return ['div', {
-                        class: css.join ('br3 f5 flex fw7 items-center justify-center', other ? views.projectColor (other.name) + ' pointer' : 'b--dashed ba bw1 vborderblue-border'),
-                        onclick: other ? B.ev ('navigate', 'files/' + other.id) : undefined,
-                        style: style ({
-                           flex: '1',
-                           height: '3rem',
-                        }),
-                        title: other ? other.name : '',
-                     }, other ? dale.go (other.name.split (/[^a-zA-Z0-9]+/).slice (0, 3), function (word) {
-                        return word.charAt (0).toUpperCase ();
-                     }).join ('') : ''];
-                  })];
-               }),
-               B.view ([['project', 'size'], ['show', 'projectDetails']], function (projectSize, details) {
-                  projectSize = projectSize || {};
-                  return ['div', {class: views.projectColor (project.name) + ' br3 flex-shrink-0 mb3 ph3 pv2 relative'}, [
-                     ['div', {class: 'flex items-center'}, [
-                        ['span', {
-                           class: 'f2 fw7 lh-solid mr3 pointer relative',
-                           onclick: B.ev ('navigate', 'projects'),
-                        }, ['‹', views.tooltip ('B', 'below')]],
-                        ['span', {class: 'f4 fw7'}, project.name],
+                  }, [
+                     ['div', {
+                        class: 'dim flex flex-shrink-0 items-end pointer',
+                        onclick: B.ev ('navigate', 'home'),
+                        title: 'Home',
+                     }, [
+                        ['i', {class: 'bi bi-house-fill f3 lh-solid'}],
+                        ['i', {class: 'bi bi-tree-fill f5 lh-solid vgreen'}],
                      ]],
-                     details ? ['div', {
-                        class: 'flex flex-wrap items-center mb3 mt2',
+                     ['i', {class: 'bi bi-chevron-right f6 flex-shrink-0 vmidblue'}],
+                     ['span', {
+                        class: 'dim pointer truncate',
+                        onclick: B.ev ('go', 'list', {
+                           folder: '',
+                           search: '',
+                        }),
+                        title: project || '',
+                     }, project || ''],
+                     dale.go (folder, function (part, index) {
+                        return [
+                           ['i', {class: 'bi bi-chevron-right f6 flex-shrink-0 vmidblue'}],
+                           ['span', {
+                              class: 'dim pointer truncate',
+                              onclick: B.ev ('go', 'list', {
+                                 folder: folder.slice (0, index + 1).join ('/'),
+                                 search: '',
+                              }),
+                              title: part,
+                           }, [['i', {class: 'bi bi-folder mr1'}], part]],
+                        ];
+                     }),
+                     ['div', {
+                        class: 'flex flex-shrink-0 items-center ml-auto',
                         style: style ({
                            gap: '0.5rem',
                         }),
                      }, [
-                        ['button', {
-                           class: 'bg-vdeepnavy bn br-pill f7 fw6 pointer vnearwhite',
-                           onclick: B.ev ('download', 'project', project),
-                           style: style ({
-                              padding: '0.25rem 0.75rem',
-                           }),
-                           title: 'Download project as zip',
+                        read || pseudo ? '' : B.view (['project', 'size', 'bytes'], function (bytes) {
+                           return ['button', {
+                              'aria-label': 'Download project',
+                              class: 'ba bg-transparent br2 f6 fw6 ph3 pointer pv2 vborderblue-border vgray',
+                              onclick: B.ev ('download', 'project', {name: project}),
+                              title: 'Download project',
+                              type: 'button',
+                           }, [
+                              ['i', {class: 'bi bi-download mr1'}],
+                              'Download' + (bytes === undefined ? '' : ' (' + size (bytes) + ')'),
+                           ]];
+                        }),
+                        mobile && B.get ('user', 'anonymous') ? ['button', {
+                           'aria-label': 'Login',
+                           class: 'ba bg-transparent br2 f6 fw6 ph3 pointer pv2 vborderblue-border vgray',
+                           onclick: B.ev ('navigate', 'login'),
+                           title: 'Login',
                            type: 'button',
-                        }, [['i', {class: 'bi bi-download mr1'}], 'Download']],
-                        projectSize.bytes ? ['span', {
-                           class: 'fw7',
-                           style: style ({
-                              'font-size': '0.875rem',
-                           }),
-                        }, size (projectSize.bytes)] : '',
-                        projectSize.history ? ['button', {
-                           class: 'bg-vorange bn br-pill f7 fw6 pointer vdeepnavy',
-                           onclick: B.ev ('clear', 'history'),
-                           style: style ({
-                              padding: '0.25rem 0.75rem',
-                           }),
-                           title: 'Remove all past versions of this project',
-                           type: 'button',
-                        }, 'Clear history (' + size (projectSize.history) + ')'] : '',
-                        B.get ('user', 'anonymous') ? '' : ['span', {
-                           class: 'f4 pointer relative',
+                        }, [
+                           ['i', {class: 'bi bi-person-walking mr1'}],
+                           'Login',
+                        ]] : '',
+                        mobile && userId && (pseudo || projectId) === userId ? ['button', {
+                           'aria-label': 'Settings',
+                           class: 'ba bg-transparent br2 f6 fw6 ph3 pointer pv2 vborderblue-border vgray',
                            onclick: B.ev ('navigate', 'settings'),
                            title: 'Settings',
-                        }, [['i', {class: 'bi bi-wrench-adjustable'}], views.tooltip ('9', 'below')]],
-                     ]] : '',
-                     project.read ? '' : ['span', {
-                        'aria-expanded': details ? 'true' : 'false',
-                        class: 'absolute f2 fw7 lh-solid pointer',
-                        onclick: B.ev ('set', ['show', 'projectDetails'], details ? undefined : true),
+                           type: 'button',
+                        }, ['i', {class: 'bi bi-wrench-adjustable'}]] : '',
+                     ]],
+                  ]],
+                  full !== undefined ? '' : ['div', {
+                     class: 'flex',
+                     style: style ({
+                        gap: '0.75rem',
+                     }),
+                  }, [
+                     ['div', {class: 'flex-auto relative'}, [
+                        ['i', {
+                           class: 'absolute bi bi-search left-1 project-input-icon vmidblue',
+                           style: style ({
+                              'pointer-events': 'none',
+                           }),
+                        }],
+                        ['input', {
+                           class: 'ba bg-vdeepnavy border-box bw1 f5 fw6 outline-0 pr3 vlightblue vmidblue-border w-100',
+                           id: 'search-file',
+                           oninput: B.ev ('go', 'list', {raw: '({search: this.value})'}, true),
+                           placeholder: 'Search files',
+                           style: style ({
+                              'border-radius': '0.75rem',
+                              height: '3rem',
+                              'padding-left': '2.5rem',
+                           }),
+                           type: 'text',
+                           value: search || '',
+                        }],
+                     ]],
+                     read && ! (pseudo && pseudo !== 'public') ? '' : ['button', {
+                        'aria-label': 'New file',
+                        class: 'bg-vgreen bn f3 flex flex-shrink-0 items-center justify-center pointer vdeepnavy',
+                        onclick: pseudo ? B.ev ('start', 'project') : B.ev (['set', ['new', 'file'], ''], ['set', ['new', 'type'], 'file']),
                         style: style ({
-                           bottom: '0.5rem',
-                           right: '0.75rem',
-                           transform: 'rotate(' + (details ? '90' : '-90') + 'deg)',
+                           'border-radius': '0.75rem',
+                           height: '3rem',
+                           width: '3rem',
                         }),
-                        title: details ? 'Hide project details' : 'Show project details',
-                     }, '‹'],
-                  ]];
-               }),
-               project.read ? '' : ['div', {class: 'flex flex-shrink-0 mb3'}, [
-                  ['button', {
-                     class: 'bg-vgreen bn br2 flex-auto fw6 mr2 pointer relative vdeepnavy',
-                     onclick: B.ev (['set', ['new', 'file'], ''], ['set', ['new', 'type'], 'file']),
-                     style: style ({padding: '0.75rem'}),
-                  }, [views.tooltip ('E', 'below'), '+ New']],
-                  B.view (['file', 'name'], function (name) {
-                     return ['button', {
+                        title: 'New file',
+                     }, ['i', {class: 'bi bi-plus-lg'}]],
+                     read ? '' : ['button', {
                         'aria-label': 'Delete current file',
-                        class: 'bg-vred bn br2 fw6 ' + (name ? 'ph3 pointer' : 'o-50 ph3') + ' relative vnearwhite',
-                        disabled: ! name,
-                        onclick: name ? B.ev ('remove', 'file', name) : undefined,
+                        class: 'bg-vred bn f3 flex flex-shrink-0 items-center justify-center relative vnearwhite ' + (first || second ? 'pointer' : 'o-50'),
+                        disabled: ! first && ! second,
+                        onclick: B.ev ('remove', 'file', {raw: "B.get ('files', B.get ('files', 1, 'focus') || ! B.get ('files', 0, 'name') ? 1 : 0, 'name')"}),
                         style: style ({
-                           'padding-bottom': '0.75rem',
-                           'padding-top': '0.75rem',
+                           'border-radius': '0.75rem',
+                           height: '3rem',
+                           width: '3rem',
                         }),
                         title: 'Delete current file',
-                     }, [views.tooltip ('U', 'below'), '×']];
-                  }),
-                  B.view (['show', 'chats'], function (chats) {
-                     return ['button', {
-                        'aria-pressed': chats ? 'true' : 'false',
-                        class: 'bn br2 ml2 ph2 pointer ' + (chats ? 'bg-vpurple vdeepnavy' : 'bg-vhighlightblue vpurple'),
-                        onclick: B.ev ('set', ['show', 'chats'], ! chats),
-                        title: chats ? 'Show all files' : 'Show only chats',
+                     }, [views.tooltip ('U', 'below'), ['i', {class: 'bi bi-x-lg'}]]],
+                     ['button', {
+                        'aria-pressed': B.get ('show', 'chats') ? 'true' : 'false',
+                        class: 'bn f4 flex flex-shrink-0 items-center justify-center pointer ' + (B.get ('show', 'chats') ? 'bg-vpurple vdeepnavy' : 'bg-vhighlightblue vpurple'),
+                        onclick: B.ev ('set', ['show', 'chats'], ! B.get ('show', 'chats')),
+                        style: style ({
+                           'border-radius': '0.75rem',
+                           height: '3rem',
+                           width: '3rem',
+                        }),
+                        title: B.get ('show', 'chats') ? 'Show all files' : 'Show only chats',
                         type: 'button',
-                     }, ['i', {class: 'bi bi-chat-left-dots'}]];
-                  }),
-               ]],
-               B.view ([['recent', 'files'], ['file', 'name']], function (recent, current) {
-                  var names = dale.keys (recent || {});
-                  return ['div', {
-                     class: 'flex flex-shrink-0 mb2',
-                     style: style ({
-                        gap: '0.5rem',
-                     }),
-                  }, [0, 1, 2].map (function (i) {
-                     var name = names [i];
-                     var base = (name || '').split ('/').pop ();
-                     var ext = (base.match (/[^.](\.[^.]+){1,2}$/) || [''])[0].slice (1);
-                     var stem = base.slice (0, base.length - ext.length);
-                     return ['button', {
-                        type: 'button',
-                        class: css.join ('bn br3 fw7 icon-inherit relative', name ? views.projectColor (name) + ' pointer' : 'b--dashed ba bg-transparent bw1 vborderblue-border vlightblue', name && name !== current ? 'o-70' : ''),
-                        disabled: ! name,
-                        title: name || '',
-                        onclick: name ? B.ev (['navigate', 'f/' + filePath (name)], ['set', ['show', 'pane'], 'right']) : undefined,
-                        style: style ({
-                           flex: '1',
-                           'min-height': '3rem',
-                           'min-width': 0,
-                           padding: '0.5rem',
-                        }),
-                     }, [
-                        ['span', {
-                           class: 'overflow-hidden',
-                           style: style ({
-                              '-webkit-box-orient': 'vertical',
-                              '-webkit-line-clamp': '2',
-                              display: '-webkit-box',
-                              'overflow-wrap': 'anywhere',
-                           }),
-                        }, name ? iconAndName (base, stem.length > 24 ? stem.slice (0, 12) + '…' + stem.slice (-11) : stem) : ''],
-                        name ? views.tooltip (String (i + 1), 'below') : '',
-                     ]];
-                  })];
-               }),
-               B.view ([['apps'], ['files'], ['file', 'name'], ['pending', 'messages'], ['search', 'file'], ['show', 'chats'], ['show', 'files']], function (apps, files, current, pending, search, chats, expand) {
-                  if (! files) return ['div', {class: 'flex-auto overflow-y-auto pa3 tc vgray'}, dale.go (dale.times (50), () => views.spinny ())];
-                  if (! files.length && ! (apps || []).length) return ['div', {class: 'flex-auto overflow-y-auto pa3 tc vgray'}, 'No files yet.'];
-                  expand = expand || {};
-                  var shown = {};
-                  var stripe = 0;
-                  var visible = {};
-                  var folderRow = function (prefix, open) {
-                     var parts = prefix.slice (0, -1).split ('/');
-                     return ['div', {
-                        class: 'br1 flex fw5 items-center lh-copy pointer vnearwhite',
-                        onclick: B.ev ('set', ['show', 'files', prefix], ! open),
-                        style: style ({
-                           'border-left': '0.1875rem solid transparent',
-                           padding: '0.5rem 0.625rem',
-                           'padding-left': (0.625 + parts.length - 1) + 'rem',
-                        }),
-                     }, [
-                        ['i', {class: 'bi bi-folder mr1'}],
-                        parts [parts.length - 1],
-                        ['i', {class: 'bi bi-chevron-' + (open ? 'up' : 'down') + ' ml-auto'}],
-                     ]];
-                  };
-                  var currentIndex = dale.stopNot (files, undefined, function (f, k) {
-                     if (f.name === current) return k;
-                  });
-                  var prevIndex = currentIndex !== undefined ? (currentIndex === 0 ? files.length - 1 : currentIndex - 1) : undefined;
-                  var nextIndex = currentIndex !== undefined ? (currentIndex >= files.length - 1 ? 0 : currentIndex + 1) : undefined;
-                  return ['div', {class: 'flex-auto overflow-y-auto'}, [dale.go (chats ? [] : apps || [], function (port) {
-                     var active = current === 'APP:' + port;
-                     return ['div', {
-                        class: css.join ('br1 fw5 lh-copy pointer relative vnearwhite', active ? 'bg-vhighlightblue' : '', stripe++ % 2 && ! active ? 'bg-vstripeblue' : ''),
-                        id: active ? 'selected-file' : undefined,
-                        onclick: B.ev (['navigate', 'f/APP:' + port], ['set', ['show', 'pane'], 'right']),
-                        style: style ({
-                           'border-left': '0.1875rem solid ' + (active ? css.colors.vblue : 'transparent'),
-                           padding: '0.5rem 0.625rem',
-                        }),
-                     }, iconAndName ('APP:' + port)];
-                  }), dale.fil (files, undefined, function (file, index) {
-                     if (search && (search !== search.toLowerCase () ? file.name : file.name.toLowerCase ()).indexOf (search) === -1) return;
-                     if (chats && ! /\.chat\.md$/.test (file.name)) return;
-                     var parts = file.name.split ('/');
-                     var rows = [];
-                     var folders = dale.go (parts.slice (0, -1), function (part, depth) {
-                        return parts.slice (0, depth + 1).join ('/') + '/';
-                     });
-                     var count = function (prefixes) {
-                        dale.go (prefixes, function (prefix) {
-                           visible [prefix] = (visible [prefix] || 0) + 1;
-                        });
-                     };
-                     var finish = function (rows) {
-                        if (! search) dale.go (folders.slice ().reverse (), function (prefix) {
-                           var next = files [index + 1];
-                           if (next && next.name.indexOf (prefix) === 0) return;
-                           if (visible [prefix] > 5) rows.push (folderRow (prefix, true));
-                        });
-                        return rows;
-                     };
-                     var hidden = ! search && dale.stop (parts.slice (0, -1), true, function (part, depth) {
-                        var prefix = parts.slice (0, depth + 1).join ('/') + '/';
-                        var open = expand [prefix] !== undefined ? expand [prefix] : (current || '').indexOf (prefix) === 0;
-                        if (! shown [prefix]) {
-                           shown [prefix] = true;
-                           count (folders.slice (0, depth));
-                           rows.push (folderRow (prefix, open));
-                        }
-                        return ! open;
-                     });
-                     if (hidden) return finish (rows);
-                     if (! search) count (folders);
-                     var active = file.name === current;
-                     var tooltip = index === prevIndex ? 'K' : index === nextIndex ? 'J' : '';
-                     return finish (rows.concat ([['div', {
-                        class: css.join ('br1 fw5 lh-copy pointer relative vnearwhite', active ? 'bg-vhighlightblue' : '', stripe++ % 2 && ! active ? 'bg-vstripeblue' : ''),
-                        id: active ? 'selected-file' : undefined,
-                        onclick: B.ev (['navigate', 'f/' + filePath (file.name)], ['set', ['show', 'pane'], 'right']),
-                        style: style ({
-                           'border-left': '0.1875rem solid ' + (active ? css.colors.vblue : 'transparent'),
-                           padding: '0.5rem 0.625rem',
-                           'padding-left': (0.625 + (search ? 0 : parts.length - 1)) + 'rem',
-                        }),
-                     }, [
-                        tooltip ? views.tooltip (tooltip, 'right') : '',
-                        ['div', {class: 'flex items-center', style: style ({gap: '0.5rem'})}, [
-                           ['span', {class: views.projectColor (file.name, true)}, iconAndName (search ? file.name : parts [parts.length - 1])],
-                           (pending || []).some (function (k) {return k.indexOf (file.name) !== -1;}) ? ['span', {style: style ({transform: 'scale(0.75)'})}, views.spinny ('vnearwhite')] : '',
-                        ]],
-                        ['div', {class: 'f7 mt1 tr vgray'}, size (file.size) + ' · ' + ago (file.mtime)],
-                     ]]]));
-                  })]];
-               }),
-               ['div', {class: 'flex-shrink-0 mt3 relative w-100'}, [
-                  views.tooltip ('S', 'corner'),
-                  ['i', {
-                     class: 'absolute bi bi-search vmidblue',
-                     style: style ({
-                        left: '0.875rem',
-                        'pointer-events': 'none',
-                        top: '50%',
-                        transform: 'translateY(-50%)',
-                     }),
-                  }],
-                  ['input', {
-                     class: 'ba bg-vdeepnavy border-box bw1 f5 fw6 outline-0 pr3 vlightblue vmidblue-border w-100',
-                     id: 'search-file',
-                     oninput: B.ev ('set', ['search', 'file']),
-                     placeholder: 'Search files',
-                     style: style ({
-                        'border-radius': '0.75rem',
-                        height: '3rem',
-                        'padding-left': '2.5rem',
-                     }),
-                     type: 'text',
-                  }],
-               ]],
-            ]}, []),
-            // Right pane
-            pane ('overflow-auto', function () {return B.view ([['file'], ['mobile']], function (file, mobile) {
-               if (! file) return ['div'];
-
-               var isChat = !! file.name.match (/\.chat\.md$/);
-
-               // In read-only projects, markdown is always rendered.
-               var mode = project.read ? 'view' : file.mode || 'edit';
-
-               var isApp = /^APP:\d+$/.test (file.name);
-               var appUrl = isApp ? window.location.protocol + '//' + file.name.slice (4) + '--' + window.location.host + '/' : undefined;
-               var media = views.media (file.name);
-               var isBinary = isApp || media || content instanceof Uint8Array;
-               var isMd = ! isBinary && file.name.match (/\.md$/);
-               var isHtml = ! isBinary && file.name.match (/\.html?$/);
-
-               var fileHeader = ['div', {class: 'flex items-center mb2'}, [
-                     mobile ? ['span', {
-                        class: 'f2 fw7 lh-solid mr2 pointer vnearwhite',
-                        onclick: B.ev ('rem', 'show', 'pane'),
-                     }, '‹'] : '',
-                     ['div', {
-                        class: 'bg-vhighlightblue br-pill flex items-center vnearwhite',
-                        style: style ({
-                           gap: '0.5rem',
-                           padding: '0.5rem 0.5rem 0.5rem 1.25rem',
-                        }),
-                     }, [
-                        ['span', {class: 'fw6 ' + views.projectColor (file.name, true)}, iconAndName (file.name)],
-                        file.actions ? ['button', {
-                           'aria-label': 'Rename file',
-                           class: 'bg-vhighlightblue bn br2 f6 fw6 ml3 pointer relative vnearwhite',
-                           onclick: B.ev ('set', ['edit', 'file'], {
-                              newName: file.name,
-                              oldName: file.name,
-                           }),
-                           style: style ({
-                              padding: '0.25rem 0.75rem',
-                           }),
-                           title: 'Rename file',
-                        }, [views.tooltip ('Y'), ['i', {class: 'bi bi-pencil mr1'}], 'Rename']] : '',
-                        file.actions ? ['button', {
-                           class: 'bg-vhighlightblue bn br2 f6 fw6 ml2 pointer vnearwhite',
-                           onclick: B.ev ('download', 'file'),
-                           style: style ({
-                              padding: '0.25rem 0.75rem',
-                           }),
-                           title: 'Download file',
-                        }, [['i', {class: 'bi bi-download mr1'}], 'Download']] : '',
-                        isApp ? '' : ['button', {
-                           'aria-expanded': file.actions ? 'true' : 'false',
-                           'aria-label': file.actions ? 'Hide file actions' : 'Show file actions',
-                           class: 'bg-transparent bn br-pill pointer pv1 vnearwhite',
-                           onclick: B.ev ('set', ['file', 'actions'], ! file.actions),
-                           title: file.actions ? 'Hide file actions' : 'Show file actions',
-                           type: 'button',
-                        }, ['i', {class: 'bi bi-chevron-' + (file.actions ? 'left' : 'right')}]],
-                     ]],
-                     ['div', {class: 'flex items-center ml-auto'}, [
-                        ['a', {
-                           class: 'bg-transparent br2 f6 fw6 mr2 no-underline pointer vgray',
-                           href: isApp ? appUrl : '/f/' + filePath (file.name),
-                           style: style ({padding: '0.25rem 0.75rem'}),
-                           target: '_blank',
-                           title: 'Open file directly',
-                        }, [['i', {class: 'bi bi-link-45deg mr1'}], 'Link']],
-                        ! isChat && (isMd || isHtml) && ! project.read ? ['div', {class: 'flex'}, [
-                           ['span', {
-                              class: 'br2 f6 fw6 mr2 pointer relative ' + (mode !== 'edit' ? 'bg-vhighlightblue vnearwhite' : 'vgray'),
-                              onclick: B.ev ('set', ['file', 'mode'], 'view'),
-                              style: style ({
-                                 padding: '0.25rem 0.75rem',
-                              }),
-                           }, [mode === 'edit' ? views.tooltip ('I') : '', ['i', {class: 'bi bi-eye mr1'}], 'View']],
-                           ['span', {
-                              class: 'br2 f6 fw6 pointer relative ' + (mode === 'edit' ? 'bg-vhighlightblue vnearwhite' : 'vgray'),
-                              onclick: B.ev ('set', ['file', 'mode'], 'edit'),
-                              style: style ({
-                                 padding: '0.25rem 0.75rem',
-                              }),
-                           }, [mode !== 'edit' ? views.tooltip ('I') : '', ['i', {class: 'bi bi-pencil mr1'}], 'Edit']],
-                        ]] : ['div'],
-                        isChat || (! isBinary && (! (isMd || isHtml) || mode === 'edit')) ? B.view (['search', 'content', 'query'], function (query) {
-                           return ['button', {
-                              class: 'bn br2 f6 fw6 ml2 pointer relative ' + (query !== undefined ? 'bg-vhighlightblue vnearwhite' : 'bg-transparent vgray'),
-                              'aria-expanded': query !== undefined ? 'true' : 'false',
-                              style: style ({padding: '0.25rem 0.75rem'}),
-                              onclick: B.ev ('set', ['search', 'content', 'query'], query === undefined ? '' : undefined),
-                              title: isChat ? 'Search messages' : 'Search text',
-                              type: 'button',
-                           }, [views.tooltip ('/', 'below'), ['i', {class: 'bi bi-search mr1'}], 'Search']];
-                        }) : '',
-                        ['button', {
-                           'aria-label': file.full ? 'Exit full screen' : 'Full screen',
-                           class: 'bn br2 f6 fw6 ml2 pointer relative ' + (file.full ? 'bg-vhighlightblue vnearwhite' : 'bg-transparent vgray'),
-                           style: style ({padding: '0.25rem 0.75rem'}),
-                           onclick: B.ev ('set', ['file', 'full'], ! file.full),
-                           title: file.full ? 'Exit full screen' : 'Full screen',
-                           type: 'button',
-                        }, [views.tooltip ('\\', 'below'), ['i', {class: 'bi bi-' + (file.full ? 'fullscreen-exit' : 'fullscreen') + ' mr1'}], 'Full']],
-                        (file.name === 'vibey/access.md' || file.name === 'vibey/cron.md') && ! project.read ? ['button', {
-                           class: 'bg-vgreen bn br2 f6 fw6 ml2 pointer vdeepnavy',
-                           onclick: B.ev ('update', 'vibey', file.name.slice (6, -3)),
-                           style: style ({padding: '0.25rem 0.75rem'}),
-                           title: 'Sync ' + file.name.slice (6, -3) + ' from ' + file.name,
-                           type: 'button',
-                        }, [['i', {class: 'bi bi-arrow-repeat mr1'}], 'Update ' + file.name.slice (6, -3)]] : '',
-                     ]],
-                  ]];
-
-               if (isChat) return ['div', {class: 'flex flex-auto flex-column'}, [
-                  fileHeader,
-                  views.chat (project.read, file.name, function () {return content}),
+                     }, ['i', {class: 'bi bi-chat-left-dots'}]],
+                  ]],
                ]];
+            }),
+            (function () {
+               var grid = function () {return B.view ([['apps'], ['list', 'items'], ['list', 'previews'], ['list', 'projects'], ['search', 'list', 'folder'], ['search', 'list', 'query'], ['show', 'chats']], function () {
+                  refresh ();
+                  return ['div', {
+                     class: 'flex-auto overflow-y-auto pa3',
+                     style: style ({
+                        'align-content': 'start',
+                        display: 'grid',
+                        gap: '1rem',
+                        'grid-template-columns': 'repeat(' + (mobile || first || second ? 1 : 2) + ', minmax(0, 1fr))',
+                        'min-width': '0',
+                     }),
+                  }, dale.go (list (), function (file, index) {
+                     return card (file, index);
+                  })];
+               })};
+               var button = function (icon, label, title, onclick) {
+                  return ['button', {
+                     class: 'bg-transparent bn br2 f6 fw6 ml2 pointer vgray',
+                     onclick: onclick,
+                     style: style ({padding: '0.25rem 0.75rem'}),
+                     title: title,
+                     type: 'button',
+                  }, [['i', {class: 'bi mr1 ' + icon}], label]];
+               };
+               var main = function (index) {
+                  var at = full !== undefined ? 'fp' : index ? 'rp' : 'lp';
+                  return ['div', {
+                     class: 'flex-shrink-0 pa3',
+                     onmousedown: B.ev (['mrem', ['files', 1 - index], 'focus'], ['mset', ['files', index, 'focus'], true]),
+                     style: style ({
+                        width: {fp: '100%', lp: '61.8%', rp: '38.2%'} [at],
+                     }),
+                  }, ['div', {class: 'h-100 relative'}, views.pane ('absolute absolute--fill overflow-auto', function () {
+                     return views.filePane ({name: project, read: read}, index, {
+                        actions: [
+                           mobile ? '' : dale.go ([
+                              ['lp', 'bi-arrow-bar-left', 'Left', 'Shift to the left pane', {0: {name: names [index]}, 1: {name: names [1 - index]}}],
+                              ['rp', 'bi-arrow-bar-right', 'Right', 'Shift to the right pane', {0: {name: names [1 - index]}, 1: {name: names [index]}}],
+                              ['fp', 'bi-fullscreen', 'Full', 'Show full', {[index]: {full: true, name: names [index]}}],
+                           ], function (option) {
+                              if (option [0] !== at) return button (option [1], option [2], option [3], B.ev ('go', 'list', option [4]));
+                           }),
+                           button ('bi-x-lg', 'Close', 'Close', B.ev ('go', 'list', {[index]: undefined})),
+                        ],
+                        pill: function () {return B.view ([['apps'], ['list', 'items'], ['search', 'list', 'folder'], ['search', 'list', 'query'], ['show', 'chats']], function () {
+                           refresh ();
+                           var listed = dale.fil (list (), undefined, function (file) {
+                              if (! file.folder && ! file.project && file.name !== names [1 - index]) return file.name;
+                           });
+                           var position = listed.indexOf (names [index]);
+                           return ['span', {class: 'flex items-center'}, ! listed.length ? '' : dale.go ([
+                              [-1, 'bi-chevron-left', 'Previous file', 'previous', 'K'],
+                              [1, 'bi-chevron-right', 'Next file', 'next', 'J'],
+                           ], function (option) {
+                              var next = listed [position === -1 ? (option [0] === 1 ? 0 : listed.length - 1) : (position + option [0] + listed.length) % listed.length];
+                              return ['button', {
+                                 'aria-label': option [2],
+                                 class: 'bg-transparent bn br-pill pointer pv1 relative vnearwhite',
+                                 id: option [3] + '-file-' + (index + 1),
+                                 onclick: B.ev ('go', 'list', {[index]: {full: B.get ('files', index, 'full'), name: next}}),
+                                 title: option [2],
+                                 type: 'button',
+                              }, [views.tooltip (option [4], 'below'), ['i', {class: 'bi ' + option [1]}]]];
+                           })];
+                        })},
+                     });
+                  })]];
+               };
+               return ['div', {
+                  class: 'flex flex-auto',
+                  style: style ({
+                     'min-height': '0',
+                  }),
+               }, full !== undefined ? main (full) : [first ? main (0) : grid (), second ? main (1) : first ? grid () : '']];
+            }) (),
+            B.view ([['new', 'file'], ['new', 'type'], ['list', 'items'], ['upload']], function (newFile, newType, list, upload) {
+               if (upload) return views.modal ({}, [
+                  ['div', {
+                     'aria-live': 'polite',
+                     class: 'flex items-center justify-center',
+                     role: 'status',
+                     style: style ({gap: '1rem'}),
+                  }, [
+                     views.spinny (),
+                     ['span', {class: 'fw6 vnearwhite'}, 'Uploaded ' + upload.done + ' of ' + upload.total],
+                  ]],
+               ]);
+               if (newFile === undefined) return ['div'];
 
-               return ['div', {class: 'flex flex-auto flex-column'}, [
-                  fileHeader,
-                  media ? media :
-                  isApp ? ['div', {class: 'flex-auto relative'}, [
-                     ['iframe', {
-                        class: 'absolute bn h-100 left-0 top-0 w-100',
-                        src: appUrl,
-                        title: file.name,
-                     }],
-                  ]] :
-                  content === undefined ? ['div', {class: 'flex flex-auto items-center justify-center'}, views.spinny ()] :
-                  B.get ('sqlite', 'name') === file.name ? B.view ('sqlite', function (sqlite) {
-                     if (! sqlite) return ['div'];
-                     var center = function (contents) {return ['div', {class: 'flex flex-auto items-center justify-center vgray'}, contents]};
-                     if (sqlite.error && ! sqlite.tables) return center (sqlite.error);
-                     if (! sqlite.tables) return center (views.spinny ());
-                     if (! sqlite.tables.length) return center ('This database has no tables.');
-                     var button = 'bg-transparent bn br2 f6 fw6 pointer vgray';
-                     var field = 'ba bg-vdeepnavy border-box br2 f6 outline-0 vborderblue-border vnearwhite';
-                     return ['div', {class: 'flex flex-auto flex-column', style: style ({'min-height': 0})}, [
-                        ['div', {class: 'flex flex-wrap items-center mb2', style: style ({gap: '0.5rem'})}, [
-                           ['select', {
-                              class: field + ' pointer',
-                              onchange: B.ev (['set', ['sqlite', 'table'], {raw: 'this.value'}], ['set', ['sqlite', 'page'], 0], ['rem', 'sqlite', 'query'], ['query', 'sqlite']),
-                              style: style ({padding: '0.375rem 0.5rem'}),
-                           }, dale.go (sqlite.tables, function (table) {
-                              return ['option', {selected: table === sqlite.table, value: table}, table];
-                           })],
-                           ['input', {
-                              class: field + ' flex-auto placeholder-vgray',
-                              onchange: B.ev (['set', ['sqlite', 'query'], {raw: 'this.value.trim ()'}], ['query', 'sqlite']),
-                              placeholder: 'SQL query',
-                              style: style ({'font-family': 'monospace', 'min-width': '12rem', padding: '0.375rem 0.5rem'}),
-                              type: 'text',
-                              value: sqlite.query || '',
-                           }],
-                           ['span', {class: 'f6 vgray'}, sqlite.count + ' row' + (sqlite.count === 1 ? '' : 's')],
-                           sqlite.query ? '' : ['button', {class: button, disabled: sqlite.page === 0, onclick: B.ev (['set', ['sqlite', 'page'], sqlite.page - 1], ['query', 'sqlite']), type: 'button'}, '‹'],
-                           sqlite.query ? '' : ['span', {class: 'f6 vgray'}, (sqlite.page + 1) + ' / ' + sqlite.pages],
-                           sqlite.query ? '' : ['button', {class: button, disabled: sqlite.page >= sqlite.pages - 1, onclick: B.ev (['set', ['sqlite', 'page'], sqlite.page + 1], ['query', 'sqlite']), type: 'button'}, '›'],
-                        ]],
-                        sqlite.error ? ['div', {class: 'f6 mb2 vred'}, sqlite.error] : '',
-                        ['div', {class: 'flex-auto overflow-auto'}, ['table', {class: 'f6 vgray', style: style ({'border-collapse': 'collapse'})}, [
-                           ['thead', ['tr', dale.go (sqlite.columns, function (column) {
-                              return ['th', {class: 'bb bg-vdeepnavy fw6 pa2 tl', style: style ({position: 'sticky', top: 0})}, column];
-                           })]],
-                           ['tbody', dale.go (sqlite.rows, function (row) {
-                              return ['tr', dale.go (row, function (cell) {
-                                 return ['td', {
-                                    class: 'bb pa2',
-                                    style: style ({'max-width': '24rem', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap'}),
-                                    title: cell === null ? 'NULL' : String (cell),
-                                 }, cell === null ? ['span', {class: 'i o-50'}, 'NULL'] : String (cell)];
-                              })];
-                           })],
-                        ]]],
-                     ]];
-                  }) :
-                  isBinary ? (function () {
-                     return ['div', {class: 'flex flex-auto items-center justify-center vgray'}, [
-                        ['div', {class: 'tc'}, [
-                           ['i', {class: 'bi bi-file-earmark-binary db f1 mb3'}],
-                           ['div', {class: 'f5'}, file.name],
-                           ['div', {class: 'f6 mt2'}, Math.round (content.length / 1024) + ' KB'],
-                        ]],
-                     ]];
-                  }) () : (isHtml && mode === 'view') ? ['div', {class: 'flex-auto relative'}, [
-                     ['iframe', {
-                        class: 'absolute bg-white bn h-100 left-0 top-0 w-100',
-                        sandbox: 'allow-scripts',
-                        srcdoc: content,
-                        title: file.name,
-                     }],
-                  ]] : (isMd && mode === 'view') ?
+               var allowCreation = (function () {
+                  if ((newFile || '').trim ().length === 0) return 'empty';
+                  var name = newFileName (newFile, newType);
+                  var conflict = dale.stop (list || [], true, function (file) {
+                     return file.name === name;
+                  });
+                  return conflict ? 'conflict' : true;
+               }) ();
+
+               return views.modal ({onclick: B.ev (['rem', 'new', 'file'], ['rem', 'new', 'type'])}, [
+                  ['div', {
+                     class: 'flex items-center justify-between mb3',
+                  }, [
                      ['div', {
-                        class: 'flex-auto lh-copy overflow-auto vgray',
-                        opaque: true,
-                     }, ['LITERAL', localPaths (marked.parse (content || '', {breaks: true}), file.name.split ('/').slice (0, -1).join ('/'))]]
-                     : ['div', {
-                        class: 'flex-auto mt2 overflow-hidden',
-                        id: 'file-editor',
-                        opaque: true,
-                     }],
-                  ! isBinary && (! (isMd || isHtml) || mode === 'edit') ? B.view (['search', 'content', 'query'], function (query) {
-                     return query === undefined ? ['div'] : ['div', {class: 'flex-shrink-0 mt3 relative w-100'}, [
-                     views.tooltip ('/'),
-                     ['i', {
-                        class: 'absolute bi bi-search vmidblue',
+                        class: 'flex',
+                        style: style ({gap: '0.5rem'}),
+                     }, [
+                        ['button', {
+                           class: 'br2 f6 fw6 ph3 pointer pv2 relative ' + (newType === 'file' ? 'bg-vgreen bn' : 'ba bg-transparent vborderblue-border vgray'),
+                           onclick: B.ev ('set', ['new', 'type'], 'file'),
+                        }, [
+                           newType === 'file' ? '' : views.tooltip ('F'),
+                           ['i', {class: 'bi bi-file-text mr1'}],
+                           'File',
+                        ]],
+                        ['button', {
+                           class: 'br2 f6 fw6 ph3 pointer pv2 relative ' + (newType === 'chat' ? 'bg-vgreen bn' : 'ba bg-transparent vborderblue-border vgray'),
+                           onclick: B.ev ('set', ['new', 'type'], 'chat'),
+                        }, [
+                           newType === 'chat' ? '' : views.tooltip ('I'),
+                           ['i', {class: 'bi bi-chat-dots mr1'}],
+                           'Chat',
+                        ]],
+                        ['button', {
+                           class: 'ba bg-transparent br2 f6 fw6 o-40 ph3 pv2 vborderblue-border vgray',
+                           disabled: true,
+                           style: style ({
+                              cursor: 'not-allowed',
+                           }),
+                        }, [
+                           ['i', {class: 'bi bi-code-square mr1'}],
+                           'App',
+                        ]],
+                        projectId === userId ? ['button', {
+                           class: 'ba bg-transparent br2 f6 fw6 ph3 pointer pv2 vborderblue-border vgray',
+                           onclick: B.ev (['rem', 'new', 'file'], ['rem', 'new', 'type'], ['start', 'project']),
+                        }, [
+                           ['i', {class: 'bi bi-box mr1'}],
+                           'Project',
+                        ]] : '',
+                     ]],
+                     ['div', {
+                        class: 'flex items-center',
+                        style: style ({gap: '0.5rem'}),
+                     }, [
+                        ['span', {class: 'f6 fw6 vmidblue'}, 'Upload'],
+                        ['input', {
+                           hidden: true,
+                           id: 'upload-file',
+                           multiple: true,
+                           onchange: B.ev ('upload', 'file', {raw: 'this.files'}),
+                           type: 'file',
+                        }],
+                        ['input', {
+                           hidden: true,
+                           id: 'upload-folder',
+                           multiple: true,
+                           onchange: B.ev ('upload', 'folder', {raw: 'this.files'}),
+                           type: 'file',
+                           webkitdirectory: true,
+                        }],
+                        ['button', {
+                           class: 'ba bg-transparent br2 f6 fw6 ph3 pointer pv2 relative vborderblue-border vgray',
+                           onclick: "c ('#upload-file').click ()",
+                        }, [
+                           views.tooltip ('U'),
+                           ['i', {class: 'bi bi-file-text mr1'}],
+                           'File',
+                        ]],
+                        ['button', {
+                           class: 'ba bg-transparent br2 f6 fw6 ph3 pointer pv2 relative vborderblue-border vgray',
+                           onclick: "c ('#upload-folder').click ()",
+                        }, [
+                           views.tooltip ('R'),
+                           ['i', {class: 'bi bi-folder mr1'}],
+                           'Folder',
+                        ]],
+                     ]],
+                  ]],
+                  ['div', {class: 'relative w-100'}, [
+                     newType === 'chat' ? ['span', {
+                        class: 'absolute f5 fw6 project-input-icon right-1 vmidblue',
                         style: style ({
-                           left: '0.875rem',
                            'pointer-events': 'none',
-                           top: '50%',
-                           transform: 'translateY(-50%)',
+                        }),
+                     }, '.chat.md'] : '',
+                     ['i', {
+                        class: 'absolute bi bi-pencil left-1 project-input-icon vmidblue',
+                        style: style ({
+                           'pointer-events': 'none',
                         }),
                      }],
                      ['input', {
-                        'aria-label': 'Search text',
-                        class: 'ba bg-vdeepnavy border-box bw1 f5 fw6 outline-0 pr3 vlightblue vmidblue-border w-100',
-                        id: 'search-text',
-                        oninput: B.ev ('set', ['search', 'content', 'query']),
-                        placeholder: 'Search text',
+                        class: 'ba bg-vdeepnavy border-box f5 outline-0 pr3 vborderblue-border vlightblue w-100',
+                        id: 'new-file-input',
+                        oninput: B.ev ('set', ['new', 'file']),
+                        placeholder: newType === 'chat' ? 'Name your chat' : 'Name your file',
                         style: style ({
                            'border-radius': '0.75rem',
                            height: '3rem',
                            'padding-left': '2.5rem',
-                           'padding-right': '8rem',
+                           'padding-right': newType === 'chat' ? '6.5rem' : '1rem',
                         }),
                         type: 'text',
-                        value: query,
+                        value: newFile,
                      }],
-                     B.view (['search', 'content'], function (search) {
-                        search = search || {};
-                        return ['span', {
-                           'aria-live': 'polite',
-                           class: 'absolute f6 nowrap right-1 vgray',
-                           style: style ({
-                              'pointer-events': 'none',
-                              top: '50%',
-                              transform: 'translateY(-50%)',
-                           }),
-                        }, ! search.query ? '' : search.current ? search.current + ' of ' + search.count : search.count + (search.count === 1 ? ' match' : ' matches')];
-                     }),
-                     ]];
-                  }) : '',
-               ]];
-            })}),
+                  ]],
+                  ['button', {
+                     class: (allowCreation === true ? 'bg-vgreen' : 'bg-vgray') + ' black bn br2 f5 fw7 mt3 pointer pv3 relative w-100',
+                     disabled: allowCreation !== true,
+                     id: 'create-file',
+                     onclick: B.ev ('create', 'file'),
+                  }, [
+                     allowCreation === true ? views.tooltip ('E') : '',
+                     {
+                        conflict: 'That name\'s taken',
+                        empty: 'Enter a name',
+                        true: 'Boom',
+                     } [allowCreation],
+                  ]],
+               ]);
+            }),
          ]],
-
-         // File creation modal
-         B.view ([['new', 'file'], ['new', 'type'], ['files'], ['upload']], function (newFile, newType, files, upload) {
-            if (upload) return views.modal ({}, [
-               ['div', {
-                  'aria-live': 'polite',
-                  class: 'flex items-center justify-center',
-                  role: 'status',
-                  style: style ({gap: '1rem'}),
-               }, [
-                  views.spinny (),
-                  ['span', {class: 'fw6 vnearwhite'}, 'Uploaded ' + upload.done + ' of ' + upload.total],
-               ]],
-            ]);
-            if (newFile === undefined) return ['div'];
-
-            var allowCreation = (function () {
-               if ((newFile || '').trim ().length === 0) return 'empty';
-               var name = newFileName (newFile, newType);
-               var conflict = dale.stop (files || [], true, function (file) {
-                  return file.name === name;
-               });
-               return conflict ? 'conflict' : true;
-            }) ();
-
-            return views.modal ({onclick: B.ev (['rem', 'new', 'file'], ['rem', 'new', 'type'])}, [
-               ['div', {
-                  class: 'flex items-center justify-between mb3',
-               }, [
-                  ['div', {
-                     class: 'flex',
-                     style: style ({gap: '0.5rem'}),
-                  }, [
-                     ['button', {
-                        class: 'bn br2 f6 fw6 ph3 pointer pv2 relative ' + (newType === 'file' ? 'bg-vgreen' : 'bg-transparent vgray'),
-                        onclick: B.ev ('set', ['new', 'type'], 'file'),
-                        style: newType === 'file' ? undefined : style ({
-                           border: '0.0625rem solid ' + css.colors.vborderblue,
-                        }),
-                     }, [
-                        newType === 'file' ? '' : views.tooltip ('F'),
-                        ['i', {class: 'bi bi-file-text mr1'}],
-                        'File',
-                     ]],
-                     ['button', {
-                        class: 'bn br2 f6 fw6 ph3 pointer pv2 relative ' + (newType === 'chat' ? 'bg-vgreen' : 'bg-transparent vgray'),
-                        onclick: B.ev ('set', ['new', 'type'], 'chat'),
-                        style: newType === 'chat' ? undefined : style ({
-                           border: '0.0625rem solid ' + css.colors.vborderblue,
-                        }),
-                     }, [
-                        newType === 'chat' ? '' : views.tooltip ('I'),
-                        ['i', {class: 'bi bi-chat-dots mr1'}],
-                        'Chat',
-                     ]],
-                     ['button', {
-                        class: 'bg-transparent bn br2 f6 fw6 o-40 ph3 pv2 vgray',
-                        disabled: true,
-                        style: style ({
-                           border: '0.0625rem solid ' + css.colors.vborderblue,
-                           cursor: 'not-allowed',
-                        }),
-                     }, [
-                        ['i', {class: 'bi bi-code-square mr1'}],
-                        'App',
-                     ]],
-                  ]],
-                  ['div', {
-                     class: 'flex items-center',
-                     style: style ({gap: '0.5rem'}),
-                  }, [
-                     ['span', {class: 'f6 fw6 vmidblue'}, 'Upload'],
-                     ['input', {
-                        hidden: true,
-                        id: 'upload-file',
-                        multiple: true,
-                        onchange: B.ev ('upload', 'file', {raw: 'this.files'}),
-                        type: 'file',
-                     }],
-                     ['input', {
-                        hidden: true,
-                        id: 'upload-folder',
-                        multiple: true,
-                        onchange: B.ev ('upload', 'folder', {raw: 'this.files'}),
-                        type: 'file',
-                        webkitdirectory: true,
-                     }],
-                     ['button', {
-                        class: 'bg-transparent bn br2 f6 fw6 ph3 pointer pv2 relative vgray',
-                        onclick: "c ('#upload-file').click ()",
-                        style: style ({
-                           border: '0.0625rem solid ' + css.colors.vborderblue,
-                        }),
-                     }, [
-                        views.tooltip ('U'),
-                        ['i', {class: 'bi bi-file-text mr1'}],
-                        'File',
-                     ]],
-                     ['button', {
-                        class: 'bg-transparent bn br2 f6 fw6 ph3 pointer pv2 relative vgray',
-                        onclick: "c ('#upload-folder').click ()",
-                        style: style ({
-                           border: '0.0625rem solid ' + css.colors.vborderblue,
-                        }),
-                     }, [
-                        views.tooltip ('R'),
-                        ['i', {class: 'bi bi-folder mr1'}],
-                        'Folder',
-                     ]],
-                  ]],
-               ]],
-               ['div', {class: 'relative w-100'}, [
-                  newType === 'chat' ? ['span', {
-                     class: 'absolute f5 fw6 vmidblue',
-                     style: style ({
-                        'pointer-events': 'none',
-                        right: '1rem',
-                        top: '50%',
-                        transform: 'translateY(-50%)',
-                     }),
-                  }, '.chat.md'] : '',
-                  ['i', {
-                     class: 'absolute bi bi-pencil vmidblue',
-                     style: style ({
-                        left: '0.875rem',
-                        'pointer-events': 'none',
-                        top: '50%',
-                        transform: 'translateY(-50%)',
-                     }),
-                  }],
-                  ['input', {
-                     class: 'bg-vdeepnavy border-box f5 outline-0 pr3 w-100',
-                     id: 'new-file-input',
-                     oninput: B.ev ('set', ['new', 'file']),
-                     placeholder: newType === 'chat' ? 'Name your chat' : 'Name your file',
-                     style: style ({
-                        border: '0.09375rem solid ' + css.rgba (css.colors.vlightblue, 0.15),
-                        'border-radius': '0.75rem',
-                        color: css.rgba (css.colors.vlightblue, 0.8),
-                        height: '3rem',
-                        'padding-left': '2.5rem',
-                        'padding-right': newType === 'chat' ? '6.5rem' : '1rem',
-                     }),
-                     type: 'text',
-                     value: newFile,
-                  }],
-               ]],
-               ['button', {
-                  class: (allowCreation === true ? 'bg-vgreen' : 'bg-vgray') + ' black bn br2 f5 fw7 mt3 pointer pv3 relative w-100',
-                  disabled: allowCreation !== true,
-                  id: 'create-file',
-                  onclick: B.ev ('create', 'file'),
-               }, [
-                  allowCreation === true ? views.tooltip ('E') : '',
-                  {
-                     conflict: 'That name\'s taken',
-                     empty: 'Enter a name',
-                     true: 'Boom',
-                  } [allowCreation],
-               ]],
-            ]);
-         }),
-
-         // File rename modal
-         B.view ([['edit', 'file'], ['files']], function (editFile, files) {
-            if (! editFile) return ['div'];
-            var name = (editFile.newName || '').trim ();
-            var allowEdit = (function () {
-               if (! name) return 'empty';
-               if (name === editFile.oldName) return 'unchanged';
-               if (dale.stop (files || [], true, function (file) {
-                  return file.name === name;
-               })) return 'conflict';
-               return true;
-            }) ();
-
-            return views.modal ({onclick: B.ev ('rem', 'edit', 'file')}, [
-               ['div', {class: 'relative w-100'}, [
-                  ['i', {
-                     class: 'absolute bi bi-pencil vmidblue',
-                     style: style ({
-                        left: '0.875rem',
-                        'pointer-events': 'none',
-                        top: '50%',
-                        transform: 'translateY(-50%)',
-                     }),
-                  }],
-                  ['input', {
-                     class: 'bg-vdeepnavy border-box f5 outline-0 pr3 w-100',
-                     id: 'edit-file-input',
-                     oninput: B.ev ('set', ['edit', 'file', 'newName']),
-                     placeholder: 'Rename your file',
-                     style: style ({
-                        border: '0.09375rem solid ' + css.rgba (css.colors.vlightblue, 0.15),
-                        'border-radius': '0.75rem',
-                        color: css.rgba (css.colors.vlightblue, 0.8),
-                        height: '3rem',
-                        'padding-left': '2.5rem',
-                     }),
-                     type: 'text',
-                     value: editFile.newName,
-                  }],
-               ]],
-               ['button', {
-                  class: (allowEdit === true ? 'bg-vgreen' : 'bg-vgray') + ' black bn br2 f5 fw7 mt3 pointer pv3 w-100',
-                  disabled: allowEdit !== true,
-                  id: 'edit-file',
-                  onclick: B.ev ('rename', 'file', editFile.oldName, name),
-               }, {
-                  conflict: 'That name\'s taken',
-                  empty: 'Enter a name',
-                  true: 'Rename',
-                  unchanged: 'Enter a new name',
-               } [allowEdit]],
-            ]);
-         }),
-
+         views.renameModal (),
+         views.projectModals (),
       ]];
+   });
+}
+
+views.iconAndName = function (name, label) {
+   if (name.match (/^APP:\d+$/)) return [['i', {class: 'bi bi-window mr1 vlightblue'}], 'Port ' + name.slice (4)];
+   var parts = (label || name).split ('/');
+   var styled = [];
+   dale.go (parts, function (part, index) {
+      if (index > 0) styled.push (['span', {class: 'vgray'}, ' / ']);
+      styled.push (part);
+   });
+   if (name.match (/\.chat\.md$/)) return [['i', {class: 'bi bi-chat-left-dots mr1 vpurple'}], styled];
+   if (name.match (/\.md$/)) return [['i', {class: 'bi bi-file-text mr1 vlightblue'}], styled];
+   if (name.match (/\.pdf$/i)) return [['i', {class: 'bi bi-file-earmark-pdf mr1 vbrick'}], styled];
+   if (name.match (/\.(avif|bmp|gif|heic|ico|jpe?g|png|svg|webp)$/i)) return [['i', {class: 'bi bi-image mr1 vgreen'}], styled];
+   if (name.match (/\.(avi|m4v|mkv|mov|mp4|ogv|webm)$/i)) return [['i', {class: 'bi bi-film mr1 vorange'}], styled];
+   return styled;
+}
+
+views.editorStyle = [
+   ['.CodeMirror', {
+      'background-color': css.colors.vnavy,
+      'border-radius': '1.125rem',
+      color: css.colors.vnearwhite,
+      'font-family': 'Menlo, "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace',
+      height: '100%',
+   }],
+   ['.CodeMirror-lines', {
+      padding: '0.75rem 0',
+   }],
+   ['.CodeMirror pre.CodeMirror-line, .CodeMirror pre.CodeMirror-line-like', {
+      padding: '0 0.75rem',
+   }],
+   ['.CodeMirror-cursor', {
+      'border-left-color': css.colors.vnearwhite,
+   }],
+   ['.CodeMirror-gutters', {
+      'background-color': css.colors.vnavy,
+      'border-right': '0.0625rem solid ' + css.colors.vborderblue,
+   }],
+   ['.CodeMirror .CodeMirror-selected, .CodeMirror-focused .CodeMirror-selected', {
+      'background-color': css.colors.vhighlightblue,
+   }],
+   ['.CodeMirror .content-search-current', {
+      'border-radius': '0.125rem',
+      outline: '0.125rem solid ' + css.colors.vnearwhite,
+   }],
+   ['.CodeMirror .content-search-match', {
+      'background-color': css.colors.vorange,
+      color: css.colors.vblack,
+   }],
+   ['.CodeMirror-linenumber', {
+      color: css.colors.vgray,
+   }],
+   ['.cm-s-default .cm-comment, .cm-s-default .cm-quote', {
+      color: css.colors.vgray,
+   }],
+   ['.cm-s-default .cm-keyword, .cm-s-default .cm-atom', {
+      color: css.colors.vpurple,
+   }],
+   ['.cm-s-default .cm-number, .cm-s-default .cm-string-2', {
+      color: css.colors.vorange,
+   }],
+   ['.cm-s-default .cm-string', {
+      color: css.colors.vgreen,
+   }],
+   ['.cm-s-default .cm-def, .cm-s-default .cm-header, .cm-s-default .cm-link', {
+      color: css.colors.vlightblue,
+   }],
+   ['.cm-s-default .cm-variable, .cm-s-default .cm-operator', {
+      color: css.colors.vnearwhite,
+   }],
+   ['.cm-s-default .cm-variable-2, .cm-s-default .cm-property, .cm-s-default .cm-attribute', {
+      color: css.colors.vlightblue,
+   }],
+   ['.cm-s-default .cm-variable-3, .cm-s-default .cm-type, .cm-s-default .cm-builtin', {
+      color: css.colors.vpurple,
+   }],
+   ['.cm-s-default .cm-tag, .cm-s-default .cm-meta, .cm-s-default .cm-qualifier', {
+      color: css.colors.vorange,
+   }],
+   ['.cm-s-default .cm-bracket', {
+      color: css.colors.vnearwhite,
+   }],
+   ['.cm-s-default .cm-error', {
+      color: css.colors.vred,
+   }],
+]
+
+views.filePane = function (project, index, extras) {
+   return B.view (['files', index], function (file) {
+      if (! file) return ['div'];
+
+      var isChat = !! file.name.match (/\.chat\.md$/);
+
+      // In read-only projects, markdown is always rendered.
+      var mode = project.read ? 'view' : file.mode || 'view';
+
+      var isApp = /^APP:\d+$/.test (file.name);
+      var appUrl = isApp ? window.location.protocol + '//' + file.name.slice (4) + '--' + window.location.host + '/' : undefined;
+      var media = views.media (file.name, undefined, index);
+      var isBinary = isApp || media || content [index] instanceof Uint8Array;
+      var isMd = ! isBinary && file.name.match (/\.md$/);
+      var isHtml = ! isBinary && file.name.match (/\.html?$/);
+
+      var fileHeader = ['div', {class: 'flex items-center mb2'}, [
+            ['div', {
+               class: 'bg-vhighlightblue br-pill flex items-center vnearwhite',
+               style: style ({
+                  gap: '0.5rem',
+                  padding: '0.5rem 0.5rem 0.5rem 1.25rem',
+               }),
+            }, [
+               ['span', {class: 'fw6 ' + views.projectColor (file.name, true)}, views.iconAndName (file.name)],
+               file.actions ? ['button', {
+                  'aria-label': 'Rename file',
+                  class: 'bg-vhighlightblue bn br2 f6 fw6 ml3 pointer relative vnearwhite',
+                  onclick: B.ev ('set', ['edit', 'file'], {
+                     newName: file.name,
+                     oldName: file.name,
+                  }),
+                  style: style ({
+                     padding: '0.25rem 0.75rem',
+                  }),
+                  title: 'Rename file',
+               }, [views.tooltip ('Y'), ['i', {class: 'bi bi-pencil mr1'}], 'Rename']] : '',
+               file.actions ? ['button', {
+                  class: 'bg-vhighlightblue bn br2 f6 fw6 ml2 pointer vnearwhite',
+                  onclick: B.ev ('download', 'file', index),
+                  style: style ({
+                     padding: '0.25rem 0.75rem',
+                  }),
+                  title: 'Download file',
+               }, [['i', {class: 'bi bi-download mr1'}], 'Download']] : '',
+               isApp ? '' : ['button', {
+                  'aria-expanded': file.actions ? 'true' : 'false',
+                  'aria-label': file.actions ? 'Hide file actions' : 'Show file actions',
+                  class: 'bg-transparent bn br-pill pointer pv1 vnearwhite',
+                  onclick: B.ev ('set', ['files', index, 'actions'], ! file.actions),
+                  title: file.actions ? 'Hide file actions' : 'Show file actions',
+                  type: 'button',
+               }, ['i', {class: 'bi bi-chevron-' + (file.actions ? 'left' : 'right')}]],
+               extras.pill (),
+            ]],
+            ['div', {class: 'flex items-center ml-auto'}, [
+               ['a', {
+                  class: 'bg-transparent br2 f6 fw6 mr2 no-underline pointer vgray',
+                  href: isApp ? appUrl : '/f/' + filePath (file.name),
+                  style: style ({padding: '0.25rem 0.75rem'}),
+                  target: '_blank',
+                  title: 'Open file directly',
+               }, [['i', {class: 'bi bi-link-45deg mr1'}], 'Link']],
+               ! isChat && (isMd || isHtml) && ! project.read ? ['div', {class: 'flex'}, [
+                  ['span', {
+                     class: 'br2 f6 fw6 mr2 pointer relative ' + (mode !== 'edit' ? 'bg-vhighlightblue vnearwhite' : 'vgray'),
+                     onclick: B.ev ('set', ['files', index, 'mode'], 'view'),
+                     style: style ({
+                        padding: '0.25rem 0.75rem',
+                     }),
+                  }, [mode === 'edit' ? views.tooltip ('I') : '', ['i', {class: 'bi bi-eye mr1'}], 'View']],
+                  ['span', {
+                     class: 'br2 f6 fw6 pointer relative ' + (mode === 'edit' ? 'bg-vhighlightblue vnearwhite' : 'vgray'),
+                     onclick: B.ev ('set', ['files', index, 'mode'], 'edit'),
+                     style: style ({
+                        padding: '0.25rem 0.75rem',
+                     }),
+                  }, [mode !== 'edit' ? views.tooltip ('I') : '', ['i', {class: 'bi bi-pencil mr1'}], 'Edit']],
+               ]] : ['div'],
+               isChat || (! isBinary && (! (isMd || isHtml) || mode === 'edit')) ? B.view (['search', 'content', index, 'query'], function (query) {
+                  return ['button', {
+                     'aria-expanded': query !== undefined ? 'true' : 'false',
+                     class: 'bn br2 f6 fw6 ml2 pointer relative ' + (query !== undefined ? 'bg-vhighlightblue vnearwhite' : 'bg-transparent vgray'),
+                     onclick: B.ev ('set', ['search', 'content', index, 'query'], query === undefined ? '' : undefined),
+                     style: style ({padding: '0.25rem 0.75rem'}),
+                     title: isChat ? 'Search messages' : 'Search text',
+                     type: 'button',
+                  }, [views.tooltip ('/', 'below'), ['i', {class: 'bi bi-search mr1'}], 'Search']];
+               }) : '',
+               extras.actions,
+               (file.name === 'vibey/access.md' || file.name === 'vibey/cron.md') && ! project.read ? ['button', {
+                  class: 'bg-vgreen bn br2 f6 fw6 ml2 pointer vdeepnavy',
+                  onclick: B.ev ('update', 'vibey', index, file.name.slice (6, -3)),
+                  style: style ({padding: '0.25rem 0.75rem'}),
+                  title: 'Sync ' + file.name.slice (6, -3) + ' from ' + file.name,
+                  type: 'button',
+               }, [['i', {class: 'bi bi-arrow-repeat mr1'}], 'Update ' + file.name.slice (6, -3)]] : '',
+            ]],
+         ]];
+
+      if (isChat) return ['div', {class: 'flex flex-auto flex-column'}, [
+         fileHeader,
+         views.chat (project.read, file.name, index),
+      ]];
+
+      return ['div', {class: 'flex flex-auto flex-column'}, [
+         fileHeader,
+         media ? media :
+         isApp ? ['div', {class: 'flex-auto relative'}, [
+            ['iframe', {
+               class: 'absolute bn h-100 left-0 top-0 w-100',
+               src: appUrl,
+               title: file.name,
+            }],
+         ]] :
+         content [index] === undefined ? ['div', {class: 'flex flex-auto items-center justify-center'}, views.spinny ()] :
+         B.get ('sqlite', index, 'name') === file.name ? B.view (['sqlite', index], function (sqlite) {
+            if (! sqlite) return ['div'];
+            var center = function (contents) {return ['div', {class: 'flex flex-auto items-center justify-center vgray'}, contents]};
+            if (sqlite.error && ! sqlite.tables) return center (sqlite.error);
+            if (! sqlite.tables) return center (views.spinny ());
+            if (! sqlite.tables.length) return center ('This database has no tables.');
+            var button = 'bg-transparent bn br2 f6 fw6 pointer vgray';
+            var field = 'ba bg-vdeepnavy border-box br2 f6 outline-0 vborderblue-border vnearwhite';
+            return ['div', {
+               class: 'flex flex-auto flex-column',
+               style: style ({
+                  'min-height': '0',
+               }),
+            }, [
+               ['div', {
+                  class: 'flex flex-wrap items-center mb2',
+                  style: style ({
+                     gap: '0.5rem',
+                  }),
+               }, [
+                  ['select', {
+                     class: field + ' pointer',
+                     onchange: B.ev (['set', ['sqlite', index, 'table'], {raw: 'this.value'}], ['set', ['sqlite', index, 'page'], 0], ['rem', ['sqlite', index], 'query'], ['query', 'sqlite', index]),
+                     style: style ({
+                        padding: '0.375rem 0.5rem',
+                     }),
+                  }, dale.go (sqlite.tables, function (table) {
+                     return ['option', {
+                        selected: table === sqlite.table,
+                        value: table,
+                     }, table];
+                  })],
+                  ['input', {
+                     class: field + ' code flex-auto placeholder-vgray',
+                     onchange: B.ev (['set', ['sqlite', index, 'query'], {raw: 'this.value.trim ()'}], ['query', 'sqlite', index]),
+                     placeholder: 'SQL query',
+                     style: style ({
+                        'min-width': '12rem',
+                        padding: '0.375rem 0.5rem',
+                     }),
+                     type: 'text',
+                     value: sqlite.query || '',
+                  }],
+                  ['span', {class: 'f6 vgray'}, sqlite.count + ' row' + (sqlite.count === 1 ? '' : 's')],
+                  sqlite.query ? '' : ['button', {
+                     class: button,
+                     disabled: sqlite.page === 0,
+                     onclick: B.ev (['set', ['sqlite', index, 'page'], sqlite.page - 1], ['query', 'sqlite', index]),
+                     type: 'button',
+                  }, '‹'],
+                  sqlite.query ? '' : ['span', {class: 'f6 vgray'}, (sqlite.page + 1) + ' / ' + sqlite.pages],
+                  sqlite.query ? '' : ['button', {
+                     class: button,
+                     disabled: sqlite.page >= sqlite.pages - 1,
+                     onclick: B.ev (['set', ['sqlite', index, 'page'], sqlite.page + 1], ['query', 'sqlite', index]),
+                     type: 'button',
+                  }, '›'],
+               ]],
+               sqlite.error ? ['div', {class: 'f6 mb2 vred'}, sqlite.error] : '',
+               ['div', {class: 'flex-auto overflow-auto'}, ['table', {class: 'collapse f6 vgray'}, [
+                  ['thead', ['tr', dale.go (sqlite.columns, function (column) {
+                     return ['th', {
+                        class: 'bb bg-vdeepnavy fw6 pa2 tl top-0',
+                        style: style ({
+                           position: 'sticky',
+                        }),
+                     }, column];
+                  })]],
+                  ['tbody', dale.go (sqlite.rows, function (row) {
+                     return ['tr', dale.go (row, function (cell) {
+                        return ['td', {
+                           class: 'bb pa2 truncate',
+                           style: style ({
+                              'max-width': '24rem',
+                           }),
+                           title: cell === null ? 'NULL' : String (cell),
+                        }, cell === null ? ['span', {class: 'i o-50'}, 'NULL'] : String (cell)];
+                     })];
+                  })],
+               ]]],
+            ]];
+         }) :
+         isBinary ? (function () {
+            return ['div', {class: 'flex flex-auto items-center justify-center vgray'}, [
+               ['div', {class: 'tc'}, [
+                  ['i', {class: 'bi bi-file-earmark-binary db f1 mb3'}],
+                  ['div', {class: 'f5'}, file.name],
+                  ['div', {class: 'f6 mt2'}, Math.round (content [index].length / 1024) + ' KB'],
+               ]],
+            ]];
+         }) () : (isHtml && mode === 'view') ? ['div', {class: 'flex-auto relative'}, [
+            ['iframe', {
+               class: 'absolute bg-white bn h-100 left-0 top-0 w-100',
+               sandbox: 'allow-scripts',
+               srcdoc: content [index],
+               title: file.name,
+            }],
+         ]] : (isMd && mode === 'view') ?
+            ['div', {
+               class: 'flex-auto lh-copy overflow-auto vgray',
+               opaque: true,
+            }, ['LITERAL', localPaths (marked.parse (content [index] || '', {breaks: true}), file.name.split ('/').slice (0, -1).join ('/'))]]
+            : ['div', {
+               class: 'flex-auto mt2 overflow-hidden',
+               id: 'file-editor-' + (index + 1),
+               opaque: true,
+            }],
+         ! isBinary && (! (isMd || isHtml) || mode === 'edit') ? B.view (['search', 'content', index, 'query'], function (query) {
+            return query === undefined ? ['div'] : ['div', {class: 'flex-shrink-0 mt3 relative w-100'}, [
+            views.tooltip ('/'),
+            ['i', {
+               class: 'absolute bi bi-search left-1 project-input-icon vmidblue',
+               style: style ({
+                  'pointer-events': 'none',
+               }),
+            }],
+            ['input', {
+               'aria-label': 'Search text',
+               class: 'ba bg-vdeepnavy border-box bw1 f5 fw6 outline-0 pr3 vlightblue vmidblue-border w-100',
+               id: 'search-text-' + (index + 1),
+               oninput: B.ev ('set', ['search', 'content', index, 'query']),
+               placeholder: 'Search text',
+               style: style ({
+                  'border-radius': '0.75rem',
+                  height: '3rem',
+                  'padding-left': '2.5rem',
+                  'padding-right': '8rem',
+               }),
+               type: 'text',
+               value: query,
+            }],
+            B.view (['search', 'content', index], function (search) {
+               search = search || {};
+               return ['span', {
+                  'aria-live': 'polite',
+                  class: 'absolute f6 nowrap project-input-icon right-1 vgray',
+                  style: style ({
+                     'pointer-events': 'none',
+                  }),
+               }, ! search.query ? '' : search.current ? search.current + ' of ' + search.count : search.count + (search.count === 1 ? ' match' : ' matches')];
+            }),
+            ]];
+         }) : '',
+      ]];
+   });
+}
+
+views.renameModal = function () {
+   return B.view ([['edit', 'file'], ['list', 'items']], function (editFile, list) {
+      if (! editFile) return ['div'];
+      var name = (editFile.newName || '').trim ();
+      var allowEdit = (function () {
+         if (! name) return 'empty';
+         if (name === editFile.oldName) return 'unchanged';
+         if (dale.stop (list || [], true, function (file) {
+            return file.name === name;
+         })) return 'conflict';
+         return true;
+      }) ();
+
+      return views.modal ({onclick: B.ev ('rem', 'edit', 'file')}, [
+         ['div', {class: 'relative w-100'}, [
+            ['i', {
+               class: 'absolute bi bi-pencil left-1 project-input-icon vmidblue',
+               style: style ({
+                  'pointer-events': 'none',
+               }),
+            }],
+            ['input', {
+               class: 'ba bg-vdeepnavy border-box f5 outline-0 pr3 vborderblue-border vlightblue w-100',
+               id: 'edit-file-input',
+               oninput: B.ev ('set', ['edit', 'file', 'newName']),
+               placeholder: 'Rename your file',
+               style: style ({
+                  'border-radius': '0.75rem',
+                  height: '3rem',
+                  'padding-left': '2.5rem',
+               }),
+               type: 'text',
+               value: editFile.newName,
+            }],
+         ]],
+         ['button', {
+            class: (allowEdit === true ? 'bg-vgreen' : 'bg-vgray') + ' black bn br2 f5 fw7 mt3 pointer pv3 w-100',
+            disabled: allowEdit !== true,
+            id: 'edit-file',
+            onclick: B.ev ('rename', 'file', editFile.oldName, name),
+         }, {
+            conflict: 'That name\'s taken',
+            empty: 'Enter a name',
+            true: 'Rename',
+            unchanged: 'Enter a new name',
+         } [allowEdit]],
+      ]);
    });
 }
 
 // *** CHAT ***
 
-views.chat = function (read, name, getContent) {
+views.chat = function (read, name, index) {
    var matchesQuery = function (message, query, userId) {
       var body = message.match (/^əəə body ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\n/im);
       if (! body) return false;
@@ -4042,17 +4050,15 @@ views.chat = function (read, name, getContent) {
             }],
          ]],
          // Messages
-         B.view ([['mobile'], ['search', 'content', 'query'], ['user', 'id'], ['content']], function (mobile, query, userId) {
+         B.view ([['mobile'], ['search', 'content', index, 'query'], ['user', 'id'], ['content', index]], function (mobile, query, userId) {
             query = query || '';
-            var messages = (type (getContent ()) === 'string' ? getContent () : '').split (/^əəə head [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\n/im).slice (1);
+            var messages = (type (content [index]) === 'string' ? content [index] : '').split (/^əəə head [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\n/im).slice (1);
             messages = dale.fil (messages, undefined, function (message) {
                var body = message.match (/^əəə body [0-9a-f-]{36}\n/im);
                if (body && /^from systemPrompt$/m.test (message.slice (0, body.index))) return;
                return message;
             });
-            var maxIndent = 4;
             var messageIndexes = {};
-            var messageLevels = {};
             var messageFroms = {};
             var messageReplies = {};
             var messageCount = 0;
@@ -4064,7 +4070,6 @@ views.chat = function (read, name, getContent) {
                var head = message.slice (0, id.index);
                messageFroms [key] = (head.match (/^from (.+)$/m) || ['', '']) [1];
                var replyTo = head.match (/^to ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/im);
-               messageLevels [key] = replyTo ? Math.min ((messageLevels [replyTo [1].toLowerCase ()] || 0) + 1, maxIndent - 1) : 0;
                if (replyTo) (messageReplies [replyTo [1].toLowerCase ()] = messageReplies [replyTo [1].toLowerCase ()] || []).push (key);
             });
 
@@ -4108,7 +4113,7 @@ views.chat = function (read, name, getContent) {
                   var tokensOut = head.match (/^tokens-out (\d+)$/m);
                   if (tokensIn && tokensCache && tokensOut) {
                      var total = Number (tokensIn [1]) + Number (tokensCache [1]) + Number (tokensOut [1]);
-                     if (model.window) usageLabel = (total / model.window * 100).toFixed (1) + '% context';
+                     if (model.window) usageLabel = (total / model.window * 100).toFixed (1) + '% full';
                      if (/^credential apiKey$/m.test (head)) {
                         var cost = (
                            Number (tokensIn [1]) * model.priceIn
@@ -4151,18 +4156,16 @@ views.chat = function (read, name, getContent) {
                };
                var isToolResult = shell && parseToolResult (truncatedBody || body);
                var stopButton = function () {
-                  return B.view (['message', 'cancelling', messageId], function (cancelling) {
+                  return B.view (['messages', index, 'cancelling', messageId], function (cancelling) {
                      return ['button', {
                         'aria-label': 'Stop message ' + messageIndexes [messageId.toLowerCase ()],
                         class: 'bn br2 db f7 fw7 mt2 ph2 pointer pv1 relative vnearwhite',
                         disabled: !! cancelling,
-                        onclick: B.ev ('cancel', 'message', messageId),
+                        onclick: B.ev ('cancel', 'message', index, messageId),
                         type: 'button',
                      }, cancelling ? 'Stopping...' : '■ Stop'];
                   });
                };
-               // Replies indent the whole row, which also narrows the bubble.
-               var indent = (messageLevels [messageId.toLowerCase ()] || 0) * (mobile ? 0.5 : 2);
                return ['div', {
                   class: 'border-box items-start mb3 mw-100 pr3 pv2 relative w-100',
                   id: 'message-' + messageId.toLowerCase (),
@@ -4170,8 +4173,6 @@ views.chat = function (read, name, getContent) {
                      display: 'grid',
                      gap: '0.5rem',
                      'grid-template-columns': mobile ? 'max-content minmax(0, 1fr) max-content' : 'max-content minmax(0, 1fr)',
-                     'margin-left': indent ? indent + 'rem' : undefined,
-                     width: indent ? 'calc(100% - ' + indent + 'rem)' : undefined,
                   }),
                }, [
                   ['div', {
@@ -4217,7 +4218,7 @@ views.chat = function (read, name, getContent) {
                      /^pending 1$/m.test (head) ? stopButton () : media ? ['button', {
                         'aria-label': 'Download ' + mediaName,
                         class: 'bn br2 db f7 fw7 mt2 ph2 pointer pv1 relative vnearwhite',
-                        onclick: B.ev ('download', 'message', messageId),
+                        onclick: B.ev ('download', 'message', index, messageId),
                         title: 'Download ' + mediaName,
                         type: 'button',
                      }, [['i', {class: 'bi bi-download mr1'}], 'Save']] : ['span'],
@@ -4294,6 +4295,7 @@ views.chat = function (read, name, getContent) {
                }, [
                   ['div', {
                      class: 'flex-auto messages overflow-y-auto ' + (mobile ? 'pa1' : 'pa3'),
+                     id: 'messages-' + (index + 1),
                      style: style ({
                         'container-type': 'size',
                         'min-height': 0,
@@ -4315,7 +4317,7 @@ views.chat = function (read, name, getContent) {
                      }),
                   }, views.tooltip ('I')],
                ]],
-               B.view (['search', 'content', 'query'], function (query) {
+               B.view (['search', 'content', index, 'query'], function (query) {
                   return query === undefined ? ['div'] : ['div', {class: 'flex-shrink-0 mv3 relative w-100'}, [
                   views.tooltip ('/', 'corner'),
                   ['i', {
@@ -4330,8 +4332,8 @@ views.chat = function (read, name, getContent) {
                   ['input', {
                      'aria-label': 'Search messages',
                      class: 'ba bg-vdeepnavy border-box bw1 f5 fw6 outline-0 pr3 vlightblue vmidblue-border w-100',
-                     id: 'search-messages',
-                     oninput: B.ev ('set', ['search', 'content', 'query']),
+                     id: 'search-messages-' + (index + 1),
+                     oninput: B.ev ('set', ['search', 'content', index, 'query']),
                      placeholder: 'Search messages',
                      style: style ({
                         'border-radius': '0.75rem',
@@ -4364,7 +4366,7 @@ views.chat = function (read, name, getContent) {
                height: '20%',
             }),
          }, [
-            B.view ([['message'], ['user', 'credentials']], function (message, credentials) {
+            B.view ([['messages', index], ['user', 'credentials']], function (message, credentials) {
                message = message || {};
                var recipient = message.to || '';
                var options = ['all', 'shell'].concat (function () {
@@ -4381,7 +4383,7 @@ views.chat = function (read, name, getContent) {
                }, [
                   ['label', {
                      class: 'fw6 relative vlightblue',
-                     for: 'chat-to',
+                     for: 'chat-to-' + (index + 1),
                   }, [views.tooltip ('D'), 'To:']],
                   ['div', {
                      class: 'chat-recipient flex-auto relative',
@@ -4390,8 +4392,8 @@ views.chat = function (read, name, getContent) {
                      ['input', {
                         autocomplete: 'off',
                         class: 'ba bg-vdeepnavy border-box br2 f5 outline-0 pa2 vborderblue-border vlightblue w-100',
-                        id: 'chat-to',
-                        oninput: B.ev ('set', ['message', 'to']),
+                        id: 'chat-to-' + (index + 1),
+                        oninput: B.ev ('set', ['messages', index, 'to']),
                         placeholder: 'all',
                         type: 'text',
                         value: recipient,
@@ -4404,28 +4406,28 @@ views.chat = function (read, name, getContent) {
                         return ['button', {
                            class: 'bg-vdeepnavy bn db f5 pa2 pointer tl vlightblue w-100',
                            type: 'button',
-                           onclick: B.ev ('set', ['message', 'to'], to) + ' if (editor) editor.focus ();',
+                           onclick: B.ev ('set', ['messages', index, 'to'], to) + ' if (editor [' + index + ']) editor [' + index + '].focus ();',
                         }, to];
                      })],
 
                   ]],
                   ['input', {
                      hidden: true,
-                     id: 'chat-attach',
+                     id: 'chat-attach-' + (index + 1),
                      multiple: true,
-                     onchange: B.ev ('upload', 'message', {raw: 'this.files'}) + '; this.value = "";',
+                     onchange: B.ev ('upload', 'message', index, {raw: 'this.files'}) + '; this.value = "";',
                      type: 'file',
                   }],
                   ['button', {
                      'aria-label': 'Send files',
                      class: 'bg-transparent bn br2 f4 flex-shrink-0 ph2 pv1 pointer vlightblue',
-                     onclick: "c ('#chat-attach').click ()",
+                     onclick: "c ('#chat-attach-" + (index + 1) + "').click ()",
                      title: 'Send files, one message each',
                      type: 'button',
                   }, ['i', {class: 'bi bi-paperclip'}]],
                   ['button', {
                      class: 'bg-vgreen black bn br2 f5 flex-shrink-0 fw7 ph3 pv2 pointer relative',
-                     onclick: B.ev ('create', 'message', message.to, name, message.body),
+                     onclick: B.ev ('create', 'message', index, message.to, message.body),
                      type: 'button',
                   }, [views.tooltip ('↵'), 'Boom']],
                ]];
@@ -4440,11 +4442,11 @@ views.chat = function (read, name, getContent) {
                   views.tooltip ('M', 'corner'),
                   ['div', {
                      class: 'absolute absolute--fill overflow-hidden',
-                     id: 'chat-editor',
+                     id: 'chat-editor-' + (index + 1),
                      opaque: true,
                   }],
                ]],
-               B.view ([['message', 'to'], ['user', 'credentials']], function (recipient, credentials) {
+               B.view ([['messages', index, 'to'], ['user', 'credentials']], function (recipient, credentials) {
                   recipient = (recipient || '').trim ();
                   var model = dale.stopNot (models, undefined, function (m) {
                      if (recipient === 'ai-' + m.model) return m;

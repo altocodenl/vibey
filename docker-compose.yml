@@ -15,7 +15,9 @@ services:
       - "25:25"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      - /:/host:ro
       - vibey-host:/app/data
+      - vibey-host-project:/project
     environment:
       - cloud
       - email
@@ -65,3 +67,5 @@ networks:
 volumes:
   vibey-host:
     name: vibey-host
+  vibey-host-project:
+    name: vibey-host-project
