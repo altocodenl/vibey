@@ -3210,6 +3210,7 @@ var routes = [
                   if (result.code) throw result;
 
                   command = 'export CLAUDE_CONFIG_DIR=' + Path.quote (configDir) + ';'
+                     + ' export IS_SANDBOX=1;'
                      + ' mkdir -p /home/vibey/.vibey-sessions && ln -s /home/vibey/.vibey-sessions ' + Path.quote (configDir + '/projects') + ' || exit 1;'
                      + ' export CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1;'
                      + ' unset ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN;'

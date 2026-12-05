@@ -1,5 +1,43 @@
 # Vibey development notes
 
+## 2026-12-05
+
+How to run destek in vibey-host?
+
+- Run it.
+- Send logs to it through localhost (no auth required).
+- Make it run on startup.
+
+Metrics/logs I'd like in destek:
+- Requests & responses.
+- Docker requests & responses.
+- Login/auth failures.
+- Any other vibey-host runtime logs.
+- Nginx logs.
+- System logs.
+- Logs of db backups done.
+- Logs of s3/backblaze backups initiated and completed.
+- Users added/removed.
+- Projects added/removed.
+- Engines added/removed.
+- Disk space used per project.
+- Amount of s3/backblaze space used per project.
+- CPU/mem/disk/network flow metrics.
+- Successful ssh logins on the host server.
+- Redis statistics (mem, keys, ops per second).
+
+Sequences I'd like in destek:
+- Every 10 seconds, health check. If it fails, notify, unless there's been a notification done in the last five minutes.
+- Every minute, pick up system metrics.
+- If system metrics are above a certain point, notify, unless there's been a notification done in the last five minutes.
+- Every minute, bring nginx & system (VPS host) logs in.
+- Notification for every signed up user, and for every deleted user.
+- Every five minutes, initiate a db backup. If it fails, notify.
+
+Will put the email sending to myself as a notification as a route in vibey, just for the admin. I already have outbound email (SES) configured there anyway.
+
+(it's remarkable how well it looks to do a second query on a notificatoin done (notification sent is a log) so that you can debounce notifications)
+
 ## 2026-12-04
 
 Ideas for the future:
@@ -94,7 +132,7 @@ DONE:
 - Move inner view to new view
 - Make vibey-host mount the host's FS as read-only to get system files (for destek access).
 - Pseudo-projects: public & personal.
-- Personal projects.
+- Personal projects, vibey-host project.
 
 Discovery: if you make vibey host like a normal project, you can simply give limited access to parts of the project. the project statistics could be public, for example. You have to be extremely careful, but it is possible.
 
@@ -137,7 +175,7 @@ TODO
       - renew wildcard subdomain automatically
    - engine
       - engine projects
-      - show better "in progress" state for projects in a new engine (do it on engine creation)
+      - show better "in progress" state for projects in a new engine (do it on engine creation): build the images as soon as the engine is provisioned, show it as in progress in the db too
       - vibey/engine.md: grant others the right to create projects & open ports
       - redirect traffic from domain: certbot, redirect single path, redirect to folder (forbid going up past the original target)
       - provision engines

@@ -11,7 +11,7 @@ RUN apk add --no-cache --virtual .build-deps build-base curl\
  && rm -rf /tmp/mon \
  && apk del .build-deps
 
-RUN npm install -g @openai/codex@0.159.0 @anthropic-ai/claude-code@2.1.284
+RUN npm install -g @openai/codex@0.174.0 @anthropic-ai/claude-code@2.1.337
 
 RUN adduser -D -h /home/vibey vibey
 
