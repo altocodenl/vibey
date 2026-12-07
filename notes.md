@@ -1,5 +1,26 @@
 # Vibey development notes
 
+## 2026-12-07
+
+DONE:
+- Improve efficiency by loading less from folders.
+- Load only the first part of binaries rather than the whole thing.
+- Item tile: name on top, not bottom border. Make left border much thicker.
+
+TODO small:
+- Better upload with background & name/size check
+- Autocreatethumbnails
+- Notifications
+
+https://hatchery.build/blog/the-bitter-lesson-for-agent-memory
+"Memory systems should focus on reducing the cost of search over an immutable event log."
+
+Idea for the future: rather than chat compression, simply send the last N turns when the chat gets too big. It's cache busting, so you'd have to do the cops every (say) 100k tokens. But the rest of the chat is available and the agents can grep for it.
+
+What's the feeling of vibey? For today, perhaps, I cannot find it.
+
+How could notifications be represented in vibey, as files? For starters, notifications should only be sent to users that have an explicit read or write on the project, to avoid spamming people. The second decision is: centralized or per project? I think it should be per project. It might be tricky for the notification permissions, but you could still "install" the project to get the notifications. I feel that breaking the project division will generate trouble.
+
 ## 2026-12-05
 
 How to run destek in vibey-host?

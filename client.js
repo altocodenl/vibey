@@ -2,6 +2,8 @@
 
 var B = window.B;
 
+var folderPreviewLimit = 8;
+
 B.prod = true;
 B.internal.timeout = 500;
 
@@ -166,6 +168,13 @@ window.onerror = async function (message, source, lineno, colno, error) {
       return {error: error.name, message: error.message, stack: error.stack.split ('\n')};
    }) ()});
 }
+
+window.addEventListener ('unhandledrejection', function (ev) {
+   B.call ('report', 'error', {type: 'unhandledrejection', error: (function () {
+      if (! (ev.reason instanceof Error)) return ev.reason;
+      return {error: ev.reason.name, message: ev.reason.message, stack: ev.reason.stack.split ('\n')};
+   }) ()});
+});
 
 // *** GLOBALS (we need these to be outside the store for performance reasons) ***
 
@@ -756,23 +765,39 @@ B.mrespond ([
       });
    }],
 
-   ['change', [/^(list|view)$/], {match: B.changeResponder}, function (x) {
+   ['change', [/^(list|search|view)$/], {match: B.changeResponder}, function (x) {
       if (B.get ('view') !== 'list' || x.path [1] === 'previews') return;
-      dale.go (B.get ('list', 'items'), async function (file) {
+      var prefix = B.get ('search', 'list', 'folder') ? B.get ('search', 'list', 'folder') + '/' : '';
+      var search = B.get ('search', 'list', 'query');
+      var seen = {};
+      dale.go (dale.fil (B.get ('list', 'items'), undefined, function (file) {
+         if (file.name.indexOf (prefix) !== 0) return;
+         if (search) return (search !== search.toLowerCase () ? file.name : file.name.toLowerCase ()).indexOf (search) !== -1 ? file : undefined;
+         var rest = file.name.slice (prefix.length).split ('/');
+         if (rest.length === 1) return file;
+         var entries = seen [rest [0]] = seen [rest [0]] || [];
+         if (entries.indexOf (rest [1]) === -1 && entries.length < folderPreviewLimit) entries.push (rest [1]);
+         if (rest.length === 2 && entries.indexOf (rest [1]) !== -1) return file;
+      }), async function (file) {
          if (/\.(avif|bmp|gif|jpe?g|png|svg|webp)$/i.test (file.name)) return;
          if (B.get ('list', 'previews', file.name) !== undefined) return;
          if (/\.(m4a|mov|mp3|mp4|ogg|pdf|wav|webm)$/i.test (file.name)) return B.call (x, 'set', ['list', 'previews', file.name], false);
          B.call (x, 'set', ['list', 'previews', file.name], null);
-         var rs = await fetch ('/f/' + filePath (file.name) + '?raw=1');
-         if (! rs.ok) return B.call (x, 'set', ['list', 'previews', file.name], '');
+         var chat = /\.chat\.md$/.test (file.name);
+         var html = /\.html?$/i.test (file.name);
+         var rs = await fetch ('/f/' + filePath (file.name) + '?raw=1', html ? undefined : {headers: {range: chat ? 'bytes=-12000' : 'bytes=0-11999'}});
+         if (! rs.ok && rs.status !== 416) return B.call (x, 'set', ['list', 'previews', file.name], '');
+         var bytes = new Uint8Array (await rs.arrayBuffer ());
+         var start = 0;
+         while (chat && start < 3 && (bytes [start] & 0xC0) === 0x80) start++;
          try {
-            var text = new TextDecoder ('utf-8', {fatal: true}).decode (await rs.arrayBuffer ());
+            var text = new TextDecoder ('utf-8', {fatal: true}).decode (bytes.subarray (start), {stream: true});
          }
          catch (error) {
             return B.call (x, 'set', ['list', 'previews', file.name], false);
          }
          if (text.indexOf ('\u0000') !== -1) return B.call (x, 'set', ['list', 'previews', file.name], false);
-         B.call (x, 'set', ['list', 'previews', file.name], /\.chat\.md$/.test (file.name) ? text.slice (-3000) : text.slice (0, /\.html?$/i.test (file.name) ? undefined : 3000));
+         B.call (x, 'set', ['list', 'previews', file.name], chat ? text.slice (-3000) : text.slice (0, html ? undefined : 3000));
       });
    }],
 
@@ -799,9 +824,26 @@ B.mrespond ([
 
       try {
          // TODO: replace with c.ajax when cocholate supports responseType
-         var rs = await fetch ('/f/' + filePath (name) + '?raw=1');
-         if (! rs.ok) throw rs;
+         var url = '/f/' + filePath (name) + '?raw=1';
+         var rs = await fetch (url, {headers: {range: 'bytes=0-4095'}});
+         if (! rs.ok && rs.status !== 416) throw rs;
          var newContent = new Uint8Array (await rs.arrayBuffer ());
+         var range = rs.headers.get ('content-range');
+         var total = range ? Number (range.split ('/') [1]) : newContent.length;
+         var text = newContent.indexOf (0) === -1;
+         if (text) try {
+            new TextDecoder ('utf-8', {fatal: true}).decode (newContent, {stream: true});
+         }
+         catch (error) {
+            text = false;
+         }
+         if (newContent.length < total && (text || new TextDecoder ().decode (newContent.subarray (0, 16)) === 'SQLite format 3\u0000')) {
+            rs = await fetch (url);
+            if (! rs.ok) throw rs;
+            newContent = new Uint8Array (await rs.arrayBuffer ());
+         }
+         if (B.get ('files', index, 'name') !== name) return;
+         B.call (x, 'mset', ['files', index, 'size'], total);
          if (newContent.indexOf (0) === -1) {
             try {
                newContent = new TextDecoder ('utf-8', {fatal: true, ignoreBOM: true}).decode (newContent);
@@ -2852,9 +2894,34 @@ views.list = function () {
             style: style ({
                'animation-delay': Math.min (index, 24) * 0.04 + 's',
                border: (small ? '0.125rem' : '0.1875rem') + ' solid ' + css.colors [views.projectColor (file.name, true)],
+               'border-left-width': small ? '0.375rem' : '0.5rem',
                height: mobile && ! small ? 'calc((100vw - 2rem) * 8 / 21)' : (small ? 5 : 11) / (mobile ? 2 : 1) + 'rem',
             }),
          }, [
+            ['div', {
+               class: 'flex flex-shrink-0 items-center ' + (small ? 'ph1 ' : 'ph2 pv1 ') + views.projectColor (file.name),
+               style: style ({
+                  gap: '0.5rem',
+                  height: small ? undefined : '23.8%',
+               }),
+            }, [
+               ['div', {
+                  class: (small ? 'f7' : 'f6') + ' flex-auto fw7 truncate',
+                  title: file.name,
+               }, [
+                  ['i', {class: 'bi mr1 ' + tileIcon}],
+                  file.project ? (file.ownerUsername && file.owner !== userId ? file.ownerUsername + '/' : '') + file.name : (small ? file.name.split ('/').pop () : file.name.slice (prefix.length)) + (file.folder ? '/' : ''),
+                  /\.chat\.md$/.test (file.name) ? B.view ([['pending', 0, 'messages'], ['pending', 1, 'messages']], function (first, second) {
+                     return ['span', (first || []).concat (second || []).some (function (k) {return k.indexOf (file.name) !== -1;}) ? ['span', {class: 'dib ml1', style: style ({transform: 'scale(0.75)'})}, views.spinny ('vnearwhite')] : ''];
+                  }) : '',
+               ]],
+               ['div', {
+                  class: 'f7 flex-shrink-0 o-70',
+                  style: style ({
+                     'font-size': small ? '0.625rem' : undefined,
+                  }),
+               }, file.project ? (file.last ? ago (file.last) : 'Public projects') : file.app ? 'Running app' : (file.folder ? file.count + (file.count === 1 ? ' file' : ' files') + ' · ' : '') + size (file.size) + ' · ' + ago (file.mtime)],
+            ]],
             ['div', {
                class: 'flex flex-auto',
                style: style ({
@@ -2888,32 +2955,9 @@ views.list = function () {
                      gap: '0.25rem',
                      'overscroll-behavior': 'contain',
                   }),
-               }, dale.go (group (file.name + '/'), function (child) {
+               }, dale.go (group (file.name + '/').slice (0, folderPreviewLimit), function (child) {
                   return card (child, 0, true);
                })] : show (file.name, preview),
-            ]],
-            ['div', {
-               class: 'flex flex-shrink-0 items-center ' + (small ? 'ph1 ' : 'ph2 pv1 ') + views.projectColor (file.name),
-               style: style ({
-                  gap: '0.5rem',
-               }),
-            }, [
-               ['div', {
-                  class: (small ? 'f7' : 'f6') + ' flex-auto fw7 truncate',
-                  title: file.name,
-               }, [
-                  ['i', {class: 'bi mr1 ' + tileIcon}],
-                  file.project ? (file.ownerUsername && file.owner !== userId ? file.ownerUsername + '/' : '') + file.name : (small ? file.name.split ('/').pop () : file.name.slice (prefix.length)) + (file.folder ? '/' : ''),
-                  /\.chat\.md$/.test (file.name) ? B.view ([['pending', 0, 'messages'], ['pending', 1, 'messages']], function (first, second) {
-                     return ['span', (first || []).concat (second || []).some (function (k) {return k.indexOf (file.name) !== -1;}) ? ['span', {class: 'dib ml1', style: style ({transform: 'scale(0.75)'})}, views.spinny ('vnearwhite')] : ''];
-                  }) : '',
-               ]],
-               ['div', {
-                  class: 'f7 flex-shrink-0 o-70',
-                  style: style ({
-                     'font-size': small ? '0.625rem' : undefined,
-                  }),
-               }, file.project ? (file.last ? ago (file.last) : 'Public projects') : file.app ? 'Running app' : (file.folder ? file.count + (file.count === 1 ? ' file' : ' files') + ' · ' : '') + size (file.size) + ' · ' + ago (file.mtime)],
             ]],
          ]];
       };
@@ -3669,7 +3713,7 @@ views.filePane = function (project, index, extras) {
                ['div', {class: 'tc'}, [
                   ['i', {class: 'bi bi-file-earmark-binary db f1 mb3'}],
                   ['div', {class: 'f5'}, file.name],
-                  ['div', {class: 'f6 mt2'}, Math.round (content [index].length / 1024) + ' KB'],
+                  ['div', {class: 'f6 mt2'}, Math.round (file.size / 1024) + ' KB'],
                ]],
             ]];
          }) () : (isHtml && mode === 'view') ? ['div', {class: 'flex-auto relative'}, [

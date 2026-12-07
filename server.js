@@ -2309,7 +2309,7 @@ var routes = [
          location: new URL (CONFIG.baseURL).protocol + '//' + rq.projectRedirect + '.' + new URL (CONFIG.baseURL).host + encodeURI (rq.rawurl || rq.url)
       });
 
-      if (/\.(m4a|mov|mp3|mp4|ogg|wav|webm)$/i.test (path)) return project.media (rq, rs, rq.project, '/project/' + path);
+      if (rq.headers.range || /\.(m4a|mov|mp3|mp4|ogg|wav|webm)$/i.test (path)) return project.media (rq, rs, rq.project, '/project/' + path);
 
       var file = await project.read (rq.project, '/project/' + path, 'buffer');
       if (file.code) {
