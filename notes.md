@@ -1,5 +1,92 @@
 # Vibey development notes
 
+## 2026-12-08
+
+https://paulgraham.com/earn.html
+"But if you actually want to become a billionaire, we should go into more detail. Especially about that first number, the growth rate. To grow at a consistent rate every month, you have to make something so good that people tell their friends about it. And in fact that's the other reason I always begin by asking founders their growth rate. It shows whether they've built the right thing."
+"Since your intuitions about other people's needs are usually a crap signal, and your own needs are an especially valuable one, you should usually listen to the second signal; you should make something you and your friends want."
+"There are two numbers that determine how big a startup gets, and thus how rich its founders become: the growth rate and how long it continues. You get the first by making something users like so much they tell their friends. You get the second by being in a big market. If you grow exponentially into a big market, your startup will become valuable, and you, as a shareholder, will become rich."
+
+DONE:
+- Chat only filter to be put as a button but inside the search bar, on the right.
+- The wrench icon disappears.
+- When on the home project, the leftmost icon is the vibey icon. Clicking it opens the settings menu. To the right of the vibey icon is the home icon, and there's no "home" in the bradcrumb.
+- The previous three changes are on mobile & desktop. Then, on desktop only, hide completely the left bar with the vibey icon and the house and the jumping between projects.
+- Link to open running app directly from the frame of the tile, with an icon and also a word "Open app", that opens in a new tab (replacing "Running app")
+- When logged out, to the left of public you have the vibey icon, which points to hivibey.com
+- Instead of the green squares background outside of the modal, do a "vibey-pijama-pattern" background.
+- No space for scrolling when seeing tiles. Right border must be 10x the left one, so that can work as scrolling space.
+- Make it 3x tiles per row in desktop.
+- Smaller spaces between tiles (no margins).
+- Move the "file type" icons from the top left of the tile to the top right, where the new big padding is, and make the icon 2x the size
+- In desktop, folder tiles should be 2x the height and the width, chat tiles should be 2x the width, and folders that contain chats in the previews should also be 2x the width. Project tiles also 2x & 2x.
+- Continuity from the tile (preview) to the pane (file see/edit)! Keep the borders with colors. Use the space on the right border to put the buttons. Keep the name and the space used and last modified at the top, also the file type. This both on mobile and desktop. Also remove the left padding of the content, so we maximize the space used by the actual content.
+- Rename and download should be next to the file
+- The chat box should take up full width, and the text area should be 1.5x the height.
+- Steal most of the padding between the tiles (outer or inner) and the search bar or the top bar. Also between the search bar and the top bar.
+- Adjust view of the viewport when the top black bar of the PWA comes in when going into a project.
+- The delete button in mobile should not be outside, it should be on the right side of the pane.
+- Make the clicking on the current project name close all open files.
+- In mobile, clicking on the border of the pane of a folder should take you to the folder.
+- List contents of projects.
+- When opening a new x that's not a chat, do full screen, not left pane, unless there's something on the right pane. Also, if a file is on the left pane, and you click on another file on the list of files on the right pane, the new file should not be opened in full.
+- The spinny should be the vibey-pijama logo spinning.
+- Add the spinny when loading lists.
+- Make the logo not have a dark background, instead make the V be black or white depending on the dark mode; in the favicon, make it light mode by default.
+- Improve + modal
+- Better upload with background & name/size check
+
+Surprised about the notion of continuity between preview and opening the file. Tiles are what become outer vs inner, instead of the views.
+
+I just realized SOTA models are becoming done and gets things smart.
+
+"We should not even have to look at the experiments (...) It is like looking in the back of the book for the answer (...) The only reason that we cannot do this problem of superconductivity is that we haven't got enough imagniation" -- Richard Feynman
+
+Perhaps what makes an app attractive, subtly (like scent in the book Perfume), is performance. A fast app is the right scent of an UI. Not noticed directly, but compelling, without you realizing really why.
+
+Vibey is a shot at an unified interface for most things digital. Email, chat, interaction with an agent, documents, media, websites, apps, and automations have the same handle, a tile that can be opened in a browser, with top and right border a la spencer brown, with a permission system on top, and reasonable defaults for backups and configuration files.
+
+A good harness is an accessible way to deploy intelligence.
+
+Happy accident: the V of VI, in the spinnies, has the color of the chat bubble.
+
+
+TODO
+   - small
+      - Autocreate thumbnails
+      - Notifications
+   - migration
+      - personal blog
+      - altocode home
+      - github repos
+      - user #2
+      - user #3
+   - demos
+      - the trip
+      - the quote
+      - the checklist
+      - the website
+   - devops
+      - simple secret vault, with authenticator included
+      - destek
+         - logs
+         - stats
+         - pings
+      - renew wildcard subdomain automatically
+   - engine
+      - engine projects
+      - show better "in progress" state for projects in a new engine (do it on engine creation): build the images as soon as the engine is provisioned, show it as in progress in the db too
+      - vibey/engine.md: grant others the right to create projects & open ports
+      - redirect traffic from domain: certbot, redirect single path, redirect to folder (forbid going up past the original target)
+      - provision engines
+   - access
+      - ask for consent before running AI on a project you don't own
+      - email to project
+   - project
+      - autobackup
+      - CSRF tokens to prevent CSRF attacks between projects (CSRF from outside Vibey is already mostly covered by headers): support GET /auth/user, change prompt
+   - tests: local mode, client tests
+
 ## 2026-12-07
 
 DONE:

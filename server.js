@@ -1123,6 +1123,10 @@ project.backup = async function (proj) {
 
 // *** ROUTES ***
 
+var vibeyV = function (white) {
+   return '<path fill="' + white + '" d="M1 1h2v2H1z M2 3h2v2H2z M3 5h2v2H3z M4 7h2v2H4z M5 9h1v1H5z M5 10h2v1H5z M6 11h2v2H6z M8 9h1v1H8z M7 10h2v1H7z M8 7h2v2H8z M9 5h2v2H9z M10 3h2v2H10z M11 1h2v2H11z"/><path fill="#c084fc" d="M15 1h2v2h-2z M14 3h2v2h-2z M13 5h2v2h-2z M12 7h2v2h-2z M11 9h2v2h-2z M10 11h2v2h-2z"/>';
+}
+
 var fourohfour = lith.g ([
    ['!DOCTYPE HTML'],
    ['html', [
@@ -1162,8 +1166,6 @@ var fourohfour = lith.g ([
                width: '2ch',
             }],
             ['.logo', {
-               'background-color': '#1a1a2e',
-               'border-radius': '1.125rem',
                'box-sizing': 'border-box',
                display: 'block',
                height: '6.75rem',
@@ -1180,7 +1182,7 @@ var fourohfour = lith.g ([
          ]],
       ]],
       ['body', [
-         ['a', {href: (CONFIG.baseURL || '') + '/#/projects'}, ['img', {alt: 'vibey', class: 'logo', src: (CONFIG.baseURL || '') + '/favicon.svg'}]],
+         ['a', {'aria-label': 'vibey', href: (CONFIG.baseURL || '') + '/#/projects'}, ['LITERAL', '<svg xmlns="http://www.w3.org/2000/svg" class="logo" viewBox="0 0 18 16">' + vibeyV ('#fff') + '</svg>']],
          ['div', {'aria-label': 'Not found', role: 'img'}, dale.go ([
             '.#####.',
             '##...##',
@@ -1525,11 +1527,7 @@ var routes = [
    ['get', '/cell.js', cicek.file],
    ['get', '/client.js', cicek.file],
    ['get', '/favicon.svg', function (rq, rs) {
-      reply (rs, 200, '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 16" width="18" height="16">\
-         <rect width="18" height="16" fill="#1a1a2e"/>\
-         <path fill="#fff" d="M1 1h2v2H1z M2 3h2v2H2z M3 5h2v2H3z M4 7h2v2H4z M5 9h1v1H5z M5 10h2v1H5z M6 11h2v2H6z M8 9h1v1H8z M7 10h2v1H7z M8 7h2v2H8z M9 5h2v2H9z M10 3h2v2H10z M11 1h2v2H11z"/>\
-         <path fill="#c084fc" d="M15 1h2v2h-2z M14 3h2v2h-2z M13 5h2v2h-2z M12 7h2v2h-2z M11 9h2v2h-2z M10 11h2v2h-2z"/>\
-      </svg>', {'content-type': 'image/svg+xml'});
+      reply (rs, 200, '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 16" width="18" height="16"><style>@media (prefers-color-scheme: dark) {path:first-of-type {fill: #fff}}</style>' + vibeyV ('#000') + '</svg>', {'content-type': 'image/svg+xml'});
    }],
    ['get', /^\/icon\/icon-(?:180|192|512)\.png$/, cicek.file],
    ['get', '/manifest.json', function (rq, rs) {
@@ -2180,6 +2178,7 @@ var routes = [
          });
          projects = projects.concat (dale.fil (await getForUser ('PUBLIC', 'project'), undefined, function (project) {
             if (! listed [project.id]) return {...project, public: true};
+            listed [project.id].public = true;
             if (! project.read) listed [project.id].read = undefined;
          }));
          projects = dale.fil (projects, undefined, function (project) {
@@ -2200,6 +2199,28 @@ var routes = [
                subdomain: project.id === 'vibey-host' ? 'vibey-host' : ownerUsername && subdomain.match (/^[a-z0-9][a-z0-9\-]{0,54}[a-z0-9]$/) ? subdomain : undefined,
             };
          });
+         var grants = await redis ('sunion', 'accessTo:' + userId, 'accessTo:PUBLIC');
+         projects = await dale.async (projects, async function (proj) {
+            var scopes = proj.owner === userId ? [''] : dale.fil (grants, undefined, function (grant) {
+               var [verb, id, ... parts] = grant.split (':');
+               if (id === proj.id && (verb === 'read' || verb === 'write') && ! /^APP:/.test (parts.join (':'))) return parts.join (':');
+            });
+            if (! scopes.length) return proj;
+            if (! inc (scopes, '')) {
+               var preview = [];
+               dale.go (scopes.sort (), function (scope) {
+                  var parts = scope.split ('/');
+                  var entry = parts [0] + (parts.length > 1 ? '/' : '');
+                  if (preview.length < 8 && ! inc (preview, entry)) preview.push (entry);
+               });
+               return {...proj, preview};
+            }
+            var result = await project.run (proj, 'ls -1Ap /project | grep -vx .git/ | head -8', {catch: true});
+            if (result.code) return proj;
+            return {...proj, preview: dale.fil (result.stdout.split ('\n'), undefined, function (name) {
+               if (name) return name;
+            })};
+         }, {concurrent: 5});
       }
 
       if (rq.pseudo) return reply (rs, 200, {apps: [], files: [], project: {id: rq.pseudo, pseudo: true}, projects});

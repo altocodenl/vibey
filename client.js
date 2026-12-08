@@ -133,6 +133,10 @@ window.addEventListener ('hashchange', function () {
    B.call ('read', 'hash');
 });
 
+window.addEventListener ('beforeunload', function (ev) {
+   if (B.get ('upload')) ev.preventDefault ();
+});
+
 // `mobile` is true below tachyons' `-ns` breakpoint (30em) and absent otherwise, so views can branch on `B.get ('mobile')`.
 dale.go (['DOMContentLoaded', 'resize'], function (type) {
    window.addEventListener (type, function () {
@@ -230,13 +234,13 @@ B.mrespond ([
       window.location.hash = hash;
    }],
 
-   // Opens in the focused pane, or the open one; a chat goes to the right pane when no pane is open, and to the other side when one is.
+   // Opens in the focused pane, or the open one, except that anything other than a chat goes to the left pane next to an open right one; a chat goes to the right pane when no pane is open, and to the other side when one is. Anything else opens full when no pane is open.
    ['open', 'file', function (x, name) {
       var names = [B.get ('files', 0, 'name'), B.get ('files', 1, 'name')];
       var full = B.get ('files', 0, 'full') ? 0 : B.get ('files', 1, 'full') ? 1 : undefined;
-      var index = full !== undefined ? full : names [0] && names [1] ? (B.get ('files', 1, 'focus') ? 1 : 0) : names [1] || (! names [0] && /\.chat\.md$/.test (name)) ? 1 : 0;
+      var index = full !== undefined ? full : names [0] && names [1] ? (B.get ('files', 1, 'focus') ? 1 : 0) : names [1] === name || (! names [0] && /\.chat\.md$/.test (name)) ? 1 : 0;
       if (full === undefined && names [index] && names [index] !== name && ! names [1 - index] && /\.chat\.md$/.test (name)) index = 1 - index;
-      B.call (x, 'go', 'list', {[index]: {full: full === index, name: name}});
+      B.call (x, 'go', 'list', {[index]: {full: full === index || ! /\.chat\.md$/.test (name) && ! names [0] && ! names [1], name: name}});
    }],
 
    ['read', 'hash', function (x) {
@@ -595,7 +599,6 @@ B.mrespond ([
    ['keydown', '*', function (x, ev) {
 
       if (B.get ('view') !== 'list') return;
-      if (B.get ('upload')) return;
       if (B.get ('new', 'project') !== undefined || B.get ('edit', 'project') || B.get ('show', 'subscribe')) return;
 
       var p = B.get ('files', 1, 'focus') ? 1 : 0, full = B.get ('files', 0, 'full') ? 0 : B.get ('files', 1, 'full') ? 1 : undefined, names = [B.get ('files', 0, 'name'), B.get ('files', 1, 'name')];
@@ -699,11 +702,11 @@ B.mrespond ([
       }
 
       if (B.get ('new', 'file') !== undefined) {
-         if (ev.key === 'Escape') return B.call (x, 'rem', 'new', 'file');
+         if (ev.key === 'Escape') return B.call (x, 'rem', 'new', ['file', 'upload']);
          if (c ('#create-file') && ! c ('#create-file').disabled) shortcut ('e', ev, x, 'create', 'file');
          shortcut ('f', ev, x, 'set', ['new', 'type'], 'file');
          shortcut ('i', ev, x, 'set', ['new', 'type'], 'chat');
-         shortcut ('x', ev, x, 'rem', 'new', 'file');
+         shortcut ('x', ev, x, 'rem', 'new', ['file', 'upload']);
          if (ev.metaKey && (ev.key === 'u' || ev.key === 'r')) {
             var input = c (ev.key === 'u' ? '#upload-file' : '#upload-folder');
             if (input) {
@@ -727,8 +730,12 @@ B.mrespond ([
    }],
 
    ['read', 'project', function (x) {
-      if (! B.get ('list', 'items')) B.call (x, 'mset', ['list', 'items'], []); // Set it to an empty array to prevent multiple in-flight calls.
+      if (! B.get ('list', 'items')) {
+         B.call (x, 'mset', ['list', 'items'], []); // Set it to an empty array to prevent multiple in-flight calls.
+         B.call (x, 'set', ['list', 'loading'], true);
+      }
       B.call (x, 'get', '/project', function (x, error, rs) {
+         B.call (x, 'rem', 'list', 'loading');
          if (error) return B.call (x, 'snackbar', 'error', 'There was a problem loading files');
          var access = rs.body.project.access;
          B.call (x, 'set', ['project', 'id'], rs.body.project.id);
@@ -1076,6 +1083,10 @@ B.mrespond ([
    }],
 
    ['create', 'file', function (x) {
+      if (B.get ('new', 'upload')) {
+         B.call (x, 'upload', 'file', B.get ('new', 'upload'));
+         return B.call (x, 'rem', 'new', ['file', 'upload']);
+      }
       if (B.get ('new', 'file').trim ().length === 0) return B.call (x, 'snackbar', 'error', 'Please enter a name');
 
       var name = newFileName (B.get ('new', 'file'), B.get ('new', 'type'));
@@ -1088,9 +1099,9 @@ B.mrespond ([
    }],
 
    ['clear', 'history', function (x) {
-      if (! confirm ('Clear the history of this project? Past versions will be gone; current files stay. This cannot be undone.')) return;
-
       var projectSize = B.get ('project', 'size') || {};
+      if (! confirm ('Clear the history of this project?' + (projectSize.history === undefined ? '' : ' This frees about ' + size (projectSize.history) + '.') + ' Past versions will be gone; current files stay. This cannot be undone.')) return;
+
       B.call (x, 'snackbar', 'yellow', 'Clearing history...', 'keep');
       B.call (x, 'post', '/project/run', {
          read: true,
@@ -1111,6 +1122,21 @@ B.mrespond ([
          B.call (x, 'read', 'project');
          if (inc ([B.get ('files', 0, 'name'), B.get ('files', 1, 'name')], name)) B.call (x, 'go', 'list', dale.obj ([0, 1], function (index) {
             if (B.get ('files', index, 'name') === name) return [index, undefined];
+         }));
+      });
+   }],
+
+   ['remove', 'folder', function (x, folder) {
+      if (! confirm ('Delete folder "' + folder.name + '" and its ' + folder.count + (folder.count === 1 ? ' file' : ' files') + '? This cannot be undone.')) return;
+
+      var path = "'" + ('/project/' + folder.name).replace (/'/g, "'\\''") + "'";
+      B.call (x, 'post', '/project/run', {command: 'rm -rf -- ' + path}, function (x, error, rs) {
+         if (error || rs.body.code) return B.call (x, 'snackbar', 'error', 'Failed to delete folder');
+         B.call (x, 'read', 'project');
+         if (dale.stop ([0, 1], true, function (index) {
+            return (B.get ('files', index, 'name') || '').indexOf (folder.name + '/') === 0;
+         })) B.call (x, 'go', 'list', dale.obj ([0, 1], function (index) {
+            if ((B.get ('files', index, 'name') || '').indexOf (folder.name + '/') === 0) return [index, undefined];
          }));
       });
    }],
@@ -1145,50 +1171,89 @@ B.mrespond ([
       });
    }],
 
+   // Each call adds a batch to the upload queue; a file whose name and size match one already in the project is skipped as already uploaded.
    // options.prefix replaces each file's relative path with prefix + file name; options.cb receives the written names by index (undefined for failures) instead of refreshing and navigating.
    ['upload', [/^(file|folder)$/], function (x, files, options) {
-      if (! files || ! files.length || B.get ('upload')) return;
-      options = options || {};
+      if (! files || ! files.length) return;
       var folder = (B.get ('new', 'file') || '').trim ().replace (/^\/+|\/+$/g, '');
-      var done = 0, finished = 0, total = files.length, uploaded = [];
-      B.call (x, 'set', 'upload', {done: done, total: total});
+      var batch = {options: options || {}};
+      batch.entries = dale.go (files, function (file) {
+         var name = batch.options.prefix !== undefined ? batch.options.prefix + file.name : (folder ? folder + '/' : '') + (file.webkitRelativePath || file.name);
+         var uploaded = dale.stop (B.get ('list', 'items') || [], true, function (item) {
+            return item.name === name && item.size === file.size;
+         });
+         return {batch: batch, file: file, name: name, status: uploaded ? 'skipped' : 'queued'};
+      });
+      B.call (x, 'set', 'upload', (B.get ('upload') || []).concat (batch.entries));
+      B.call (x, 'upload', 'next');
+   }],
 
-      var complete = function (error, name, index) {
-         finished++;
-         if (! error) B.call (x, 'set', ['upload', 'done'], ++done);
-         if (! error) uploaded [index] = name;
-         if (finished !== total) return;
+   // Starts queued files two at a time, finishes each batch once all its files settle, and clears the queue once every file has settled.
+   ['upload', 'next', function (x) {
+      var queue = B.get ('upload') || [];
+      var settled = function (entry) {return entry.status !== 'queued' && entry.status !== 'uploading';};
+      var active = queue.filter (function (entry) {return entry.status === 'uploading';}).length;
 
-         B.call (x, 'rem', [], 'upload');
-         if (done !== total) {
-            B.call (x, 'snackbar', 'error', 'Uploaded ' + done + ' of ' + total + ' files; ' + (total - done) + ' failed');
-         }
-         else {
-            B.call (x, 'rem', 'new', ['file', 'type']);
-            B.call (x, 'snackbar', 'ok', 'Uploaded ' + total + ' file' + (total > 1 ? 's' : ''));
-         }
-         if (options.cb) return options.cb (uploaded);
-         B.call (x, 'read', 'project');
-         B.call (x, 'add', ['list', 'items'], {name}); // Put the file in the list temporarily until the project is read again, so we can navigate to it.
-         if (total === 1 && done === total) B.call (x, 'open', 'file', name);
-      }
-
-      dale.go (files, function (file, index) {
-         var name = options.prefix !== undefined ? options.prefix + file.name : (folder ? folder + '/' : '') + (file.webkitRelativePath || file.name);
+      dale.go (queue, function (entry) {
+         if (entry.status !== 'queued' || active === 2) return;
+         active++;
+         entry.status = 'uploading';
          var body = new FormData ();
-         body.append ('path', name);
-         body.append ('file', file, 'upload');
-
+         body.append ('path', entry.name);
+         body.append ('file', entry.file, 'upload');
+         var settle = function (ok) {
+            if (entry.status !== 'cancelled') entry.status = ok ? 'done' : 'failed';
+            B.call (x, 'upload', 'next');
+         };
+         entry.controller = new AbortController ();
          fetch ('/project/write', {
             method: 'POST',
             headers: {'x-csrf': B.get ('user', 'csrf')},
             body: body,
+            signal: entry.controller.signal,
          }).then (function (rs) {
-            complete (! rs.ok, name, index);
+            settle (rs.ok);
          }, function () {
-            complete (true, name, index);
+            settle (false);
          });
       });
+
+      dale.go (queue, function (entry) {
+         var batch = entry.batch;
+         if (batch.finished || ! batch.entries.every (settled)) return;
+         batch.finished = true;
+         var count = function (status) {return batch.entries.filter (function (entry) {return entry.status === status;}).length;};
+         var total = batch.entries.length, cancelled = count ('cancelled'), failed = count ('failed'), skipped = count ('skipped');
+         if (failed) {
+            B.call (x, 'snackbar', 'error', 'Uploaded ' + count ('done') + ' of ' + total + ' files; ' + failed + ' failed' + (cancelled ? ', ' + cancelled + ' cancelled' : ''));
+         }
+         else if (cancelled) {
+            B.call (x, 'snackbar', 'yellow', 'Uploaded ' + count ('done') + ' of ' + total + ' files; ' + cancelled + ' cancelled');
+         }
+         else {
+            B.call (x, 'snackbar', 'ok', 'Uploaded ' + (total - skipped) + ' file' + (total - skipped === 1 ? '' : 's') + (skipped ? '; ' + skipped + ' already uploaded' : ''));
+         }
+         if (batch.options.cb) return batch.options.cb (dale.go (batch.entries, function (entry) {
+            if (entry.status === 'done' || entry.status === 'skipped') return entry.name;
+         }));
+         B.call (x, 'read', 'project');
+         if (total !== 1 || failed || cancelled) return;
+         B.call (x, 'add', ['list', 'items'], {name: batch.entries [0].name}); // Put the file in the list temporarily until the project is read again, so we can navigate to it.
+         B.call (x, 'open', 'file', batch.entries [0].name);
+      });
+
+      if (queue.every (settled)) B.call (x, 'rem', [], 'upload');
+      else                       B.call (x, 'change', 'upload');
+   }],
+
+   // Marks every queued or uploading file as cancelled and aborts the uploads in flight.
+   ['upload', 'cancel', function (x) {
+      dale.go (B.get ('upload') || [], function (entry) {
+         if (entry.status !== 'queued' && entry.status !== 'uploading') return;
+         if (entry.status === 'uploading') entry.controller.abort ();
+         entry.status = 'cancelled';
+      });
+      B.call (x, 'upload', 'next');
    }],
 
    ['update', 'user', function (x, body) {
@@ -1845,10 +1910,11 @@ css.style = [
       'background-color': css.colors.vmidnight,
       color: css.colors.vlightgray,
       'font-family': '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
-      height: '100vh',
+      height: '100dvh',
       margin: 0,
       padding: 0,
    }],
+   ['.vh-100', {height: '100dvh'}],
 
    // *** COLORS ***
 
@@ -1895,12 +1961,18 @@ css.style = [
 
    // *** SPINNY ***
 
-   ['LITERAL', '@keyframes spinny {0%, 24.99% { content: "|"; } 25%, 49.99% { content: "/"; } 50%, 74.99% { content: "-"; } 75%, 100% { content: "\\\\"; }}'],
-   ['.spinny:before', {
-      content: '"|"',
-      animation: 'spinny 0.8s steps(1) infinite'
+   ['LITERAL', '@keyframes spinny {from {transform: rotate(0deg);} to {transform: rotate(360deg);}}'],
+   ['.spinny', {
+      animation: 'spinny 1s steps(4) infinite',
    }],
 ]
+
+css.vibeyV = function (white) {
+   return [
+      '<path fill="' + white + '" d="M1 1h2v2H1z M2 3h2v2H2z M3 5h2v2H3z M4 7h2v2H4z M5 9h1v1H5z M5 10h2v1H5z M6 11h2v2H6z M8 9h1v1H8z M7 10h2v1H7z M8 7h2v2H8z M9 5h2v2H9z M10 3h2v2H10z M11 1h2v2H11z"/>',
+      '<path fill="' + css.colors.vpurple + '" d="M15 1h2v2h-2z M14 3h2v2h-2z M13 5h2v2h-2z M12 7h2v2h-2z M11 9h2v2h-2z M10 11h2v2h-2z"/>',
+   ].join ('');
+}
 
 // *** HELPER VIEWS ***
 
@@ -1948,9 +2020,13 @@ views.tooltip = function (tooltip, placement) {
 
 views.spinny = function (color) {
    return ['span', {
-      class: 'b code dib f2 lh-solid spinny tc ' + (color || 'vblue'),
-      style: style ({width: '2ch'}),
-   }];
+      class: 'dib f2 lh-solid spinny',
+      style: style ({
+         'animation-delay': -(Date.now () % 1000) + 'ms',
+         height: '0.5em',
+         width: '0.5em',
+      }),
+   }, ['LITERAL', '<svg xmlns="http://www.w3.org/2000/svg" class="db" viewBox="0 0 18 14" width="100%" height="100%">' + css.vibeyV (css.colors [color || 'vnearwhite'] || color) + '</svg>']];
 }
 
 views.media = function (name, base64, index) {
@@ -2019,7 +2095,17 @@ views.modal = function (attributes, contents) {
       ... (attributes || {}),
       class: 'bottom-0 fixed flex items-center justify-center left-0 right-0 top-0',
       style: style ({
-         background: 'repeating-linear-gradient(0deg, rgba(0,0,0,0.3) 0rem, rgba(0,0,0,0.3) 0.125rem, transparent 0.125rem, transparent 0.375rem), repeating-linear-gradient(90deg, rgba(0,0,0,0.3) 0rem, rgba(0,0,0,0.3) 0.125rem, transparent 0.125rem, transparent 0.375rem), ' + css.rgba (css.colors.vgreen, 0.5),
+         'background-color': css.rgba (css.colors.vmidnight, 0.9),
+         'background-image': 'url("data:image/svg+xml,' + encodeURIComponent ([
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 40" width="48" height="40">',
+            '<defs><g id="v" opacity="0.3">',
+            css.vibeyV (css.colors.vnearwhite),
+            '</g></defs>',
+            '<use href="#v" x="3" y="2"/>',
+            '<use href="#v" x="27" y="22"/>',
+            '</svg>',
+         ].join ('')) + '")',
+         'background-size': '3rem 2.5rem',
       })
    }, [
       B.view (['mobile'], function (mobile) {
@@ -2030,8 +2116,10 @@ views.modal = function (attributes, contents) {
                border: '0.0625rem solid ' + css.colors.vborderblue,
                'border-radius': mobile ? undefined : '1.125rem',
                'box-shadow': '0 1.75rem 5rem rgba(0, 0, 0, 0.38)',
-               'min-height': '25vh',
-               padding: mobile ? '1.5rem 1rem' : '3rem 2.25rem',
+               'max-height': '100dvh',
+               'min-height': mobile ? undefined : '25vh',
+               'overflow-y': 'auto',
+               padding: mobile ? '1rem 1rem 1.5rem' : '3rem 2.25rem',
                width: mobile ? '100%' : '50vw',
             }),
          }, [
@@ -2696,23 +2784,16 @@ var localPaths = function (html, folder, tile) {
    });
 }
 
-// On mobile, panes go edge to edge: no rounded corners or shadow, and less padding.
-views.pane = function (paneClass, contents) {
-   return B.view ('mobile', function (mobile) {
-      return ['div', {
-         class: 'bg-vdeepnavy bn border-box flex flex-column ' + paneClass,
-         style: style ({
-            'border-radius': mobile ? undefined : '1.125rem',
-            'box-shadow': mobile ? undefined : [
-               '0.75rem 0.75rem 2.25rem ' + css.rgba (css.colors.vblack, 0.45),
-               '-0.75rem -0.75rem 2.25rem ' + css.rgba (css.colors.vwhite, 0.1),
-               '0.1875rem 0.1875rem 0.5625rem ' + css.rgba (css.colors.vblack, 0.3),
-               '-0.1875rem -0.1875rem 0.5625rem ' + css.rgba (css.colors.vwhite, 0.07),
-            ].join (', '),
-            padding: mobile ? '0.75rem' : '1.5rem',
-         }),
-      }, contents ()];
-   });
+views.railButton = function (icon, label, attributes, active, tooltip) {
+   return [attributes.href ? 'a' : 'button', {
+      ... (attributes.href ? {} : {type: 'button'}),
+      ... attributes,
+      class: 'bn color-inherit f7 flex flex-column fw6 items-center no-underline pointer pv1 relative w-100 ' + (active ? 'bg-black-20' : 'bg-transparent'),
+   }, [
+      tooltip ? views.tooltip (tooltip, 'right') : '',
+      ['i', {class: 'bi f4 ' + icon}],
+      label,
+   ]];
 }
 
 views.list = function () {
@@ -2732,7 +2813,9 @@ views.list = function () {
       };
       refresh ();
       var list = function () {
-         var projects = prefix || B.get ('show', 'chats') || ! B.get ('list', 'projects') ? [] : (pseudo === 'public' ? [] : [{id: 'public', name: 'public'}]).concat (B.get ('list', 'projects'));
+         var projects = prefix || B.get ('show', 'chats') || ! B.get ('list', 'projects') ? [] : (pseudo === 'public' ? [] : [{id: 'public', name: 'public', preview: dale.fil (B.get ('list', 'projects'), undefined, function (other) {
+            if (other.public) return other;
+         }).slice (0, 8)}]).concat (B.get ('list', 'projects'));
          return dale.fil (projects, undefined, function (other) {
             if (! search || (search !== search.toLowerCase () ? other.name : other.name.toLowerCase ()).indexOf (search) !== -1) return {... other, project: true};
          }).concat (prefix || B.get ('show', 'chats') ? [] : dale.go (B.get ('apps') || [], function (port) {
@@ -2833,7 +2916,7 @@ views.list = function () {
             tabindex: '-1',
             title: name,
          }]] : /\.chat\.md$/.test (name) ? ['div', {
-            class: 'bg-vdeepnavy br2 flex flex-auto flex-column-reverse lh-copy pa2 tile-chat vnearwhite ' + (big ? 'f6 ' : 'f7 ') + (mobile && ! big ? 'overflow-hidden' : 'overflow-y-auto'),
+            class: 'bg-vdeepnavy br2 flex flex-auto flex-column-reverse lh-copy pa2 tile-chat vnearwhite ' + (big ? 'f6 ' : 'f7 ') + 'overflow-y-auto',
             opaque: true,
             style: style ({
                'overscroll-behavior': 'contain',
@@ -2869,13 +2952,13 @@ views.list = function () {
                }, /^base64 1$/m.test (head) ? [['i', {class: 'bi bi-paperclip mr1'}], (head.match (/^name (.+)$/m) || ['', 'file']) [1]] : from === 'shell' || to === 'shell' ? ['pre', {class: 'code ma0'}, big ? said : said.slice (0, 300)] : ['LITERAL', localPaths (marked.parse (said, {breaks: true}), '', true)]],
             ]];
          })]] : /\.md$/i.test (name) ? ['div', {
-            class: 'bg-vdeepnavy br2 flex-auto lh-copy pa2 vgray ' + (big ? 'f6 ' : 'f7 ') + (mobile && ! big ? 'overflow-hidden' : 'overflow-y-auto'),
+            class: 'bg-vdeepnavy br2 flex-auto lh-copy pa2 vgray ' + (big ? 'f6 ' : 'f7 ') + 'overflow-y-auto',
             opaque: true,
             style: style ({
                'overscroll-behavior': 'contain',
             }),
          }, ['LITERAL', localPaths (marked.parse (text || '', {breaks: true}), name.split ('/').slice (0, -1).join ('/'), true)]] : ['pre', {
-            class: 'bg-vnavy br2 code flex-auto lh-copy ma0 pa2 vnearwhite ' + (big ? 'f6 ' : 'f7 ') + (mobile && ! big ? 'overflow-hidden' : 'overflow-y-auto'),
+            class: 'bg-vnavy br2 code flex-auto lh-copy ma0 pa2 vnearwhite ' + (big ? 'f6 ' : 'f7 ') + 'overflow-y-auto',
             style: style ({
                'overscroll-behavior': 'contain',
                'white-space': 'pre-wrap',
@@ -2885,9 +2968,10 @@ views.list = function () {
       var card = function (file, index, small) {
          var preview = previews [file.name];
          var tileIcon = file.project ? (file.id === 'public' ? 'bi-globe' : 'bi-box') : file.folder ? 'bi-folder' : icon (file.name);
+         var spans = ! small && ! mobile && ! first && ! second;
          return ['div', {
-            class: 'bg-vnavy br3 dim flex flex-column flex-shrink-0 overflow-hidden pointer shadow-4 vlightblue' + (small ? '' : ' project-tile'),
-            onclick: B.ev (['stop', 'propagation', {raw: 'event'}], file.project ? ['navigate', 'files/' + file.id] : file.folder ? ['go', 'list', {
+            class: 'bg-vnavy br3 dim flex flex-column flex-shrink-0 overflow-hidden pointer relative shadow-4 vlightblue' + (small ? '' : ' project-tile'),
+            onclick: file.entry ? undefined : B.ev (['stop', 'propagation', {raw: 'event'}], file.project ? ['navigate', 'files/' + file.id] : file.folder ? ['go', 'list', {
                folder: file.name,
                search: '',
             }] : ['open', 'file', file.name]),
@@ -2895,62 +2979,101 @@ views.list = function () {
                'animation-delay': Math.min (index, 24) * 0.04 + 's',
                border: (small ? '0.125rem' : '0.1875rem') + ' solid ' + css.colors [views.projectColor (file.name, true)],
                'border-left-width': small ? '0.375rem' : '0.5rem',
-               height: mobile && ! small ? 'calc((100vw - 2rem) * 8 / 21)' : (small ? 5 : 11) / (mobile ? 2 : 1) + 'rem',
+               'grid-column': spans && (/\.chat\.md$/.test (file.name) || file.folder || file.project) ? 'span 2' : undefined,
+               'grid-row': spans && (file.folder || file.project) ? 'span 2' : undefined,
+               height: file.entry ? undefined : spans && (file.folder || file.project) ? '22.3333rem' : mobile && ! small ? 'calc((100vw - 2rem) * 8 / 21)' : (small ? 5 : 11) / (mobile ? 2 : 1) + 'rem',
+               'padding-right': mobile && ! small ? 'calc(100vw * 2 / 13)' : (small ? 3.75 : 5) / (mobile ? 2 : 1) + 'rem',
             }),
          }, [
+            ['div', {
+               class: 'absolute bottom-0 flex items-start justify-center right-0 top-0 ' + (small ? 'pt1 ' : 'pt2 ') + views.projectColor (file.name),
+               style: style ({
+                  width: mobile && ! small ? 'calc(100vw * 2 / 13)' : (small ? 3.75 : 5) / (mobile ? 2 : 1) + 'rem',
+               }),
+            }, [
+               ['i', {
+                  class: 'bi lh-solid ' + tileIcon,
+                  style: style ({
+                     'font-size': file.entry ? '1rem' : small ? '1.5rem' : '1.75rem',
+                  }),
+               }],
+               file.project && ! file.entry && file.owner === userId ? ['div', {
+                  class: 'absolute bottom-0 f5 flex flex-column items-center pb2',
+                  onclick: B.ev ('stop', 'propagation', {raw: 'event'}),
+                  style: style ({
+                     gap: '0.75rem',
+                  }),
+               }, [
+                  ['i', {
+                     class: 'bi bi-pencil dim pointer',
+                     onclick: B.ev ('set', ['edit', 'project'], {id: file.id, name: file.name}),
+                     title: 'Rename',
+                  }],
+                  file.id === 'vibey-host' ? '' : ['i', {
+                     class: 'bi bi-trash dim pointer',
+                     onclick: B.ev ('remove', 'project', file),
+                     title: 'Delete',
+                  }],
+               ]] : '',
+               file.folder && ! file.entry && ! small && ! read ? ['div', {
+                  class: 'absolute bottom-0 f3 flex flex-column items-center pb2',
+                  onclick: B.ev ('stop', 'propagation', {raw: 'event'}),
+               }, ['i', {
+                  class: 'bi bi-trash dim pointer',
+                  onclick: B.ev ('remove', 'folder', {count: file.count, name: file.name}),
+                  title: 'Delete folder',
+               }]] : '',
+            ]],
             ['div', {
                class: 'flex flex-shrink-0 items-center ' + (small ? 'ph1 ' : 'ph2 pv1 ') + views.projectColor (file.name),
                style: style ({
                   gap: '0.5rem',
-                  height: small ? undefined : '23.8%',
+                  height: small ? undefined : spans && (file.folder || file.project) ? '2.529rem' : '23.8%',
+                  'padding-bottom': small ? '0.1667rem' : undefined,
+                  'padding-top': small ? '0.1667rem' : undefined,
                }),
             }, [
                ['div', {
                   class: (small ? 'f7' : 'f6') + ' flex-auto fw7 truncate',
                   title: file.name,
                }, [
-                  ['i', {class: 'bi mr1 ' + tileIcon}],
                   file.project ? (file.ownerUsername && file.owner !== userId ? file.ownerUsername + '/' : '') + file.name : (small ? file.name.split ('/').pop () : file.name.slice (prefix.length)) + (file.folder ? '/' : ''),
                   /\.chat\.md$/.test (file.name) ? B.view ([['pending', 0, 'messages'], ['pending', 1, 'messages']], function (first, second) {
                      return ['span', (first || []).concat (second || []).some (function (k) {return k.indexOf (file.name) !== -1;}) ? ['span', {class: 'dib ml1', style: style ({transform: 'scale(0.75)'})}, views.spinny ('vnearwhite')] : ''];
                   }) : '',
                ]],
-               ['div', {
+               file.entry ? '' : ['div', {
                   class: 'f7 flex-shrink-0 o-70',
                   style: style ({
                      'font-size': small ? '0.625rem' : undefined,
                   }),
-               }, file.project ? (file.last ? ago (file.last) : 'Public projects') : file.app ? 'Running app' : (file.folder ? file.count + (file.count === 1 ? ' file' : ' files') + ' · ' : '') + size (file.size) + ' · ' + ago (file.mtime)],
+               }, file.project ? (file.last ? ago (file.last) : 'Public projects') : file.app ? ['a', {
+                  class: 'color-inherit no-underline',
+                  href: window.location.protocol + '//' + file.name.slice (4) + '--' + window.location.host + '/',
+                  onclick: B.ev ('stop', 'propagation', {raw: 'event'}),
+                  target: '_blank',
+                  title: 'Open app in a new tab',
+               }, [['i', {class: 'bi bi-box-arrow-up-right mr1'}], 'Open app']] : (file.folder ? file.count + (file.count === 1 ? ' file' : ' files') + ' · ' : '') + size (file.size) + ' · ' + ago (file.mtime)],
             ]],
-            ['div', {
+            file.entry ? '' : ['div', {
                class: 'flex flex-auto',
                style: style ({
                   'min-height': '0',
                   'min-width': '0',
                }),
             }, [
-               file.project ? ['div', {class: 'bg-black-10 br2 f2 flex flex-auto items-center justify-center relative'}, [
-                  ['i', {class: 'bi ' + tileIcon}],
-                  file.owner === userId ? ['div', {
-                     class: 'absolute bottom-0 f5 flex pa2 right-0',
-                     onclick: B.ev ('stop', 'propagation', {raw: 'event'}),
-                     style: style ({
-                        gap: '0.75rem',
-                     }),
-                  }, [
-                     ['i', {
-                        class: 'bi bi-pencil dim pointer',
-                        onclick: B.ev ('set', ['edit', 'project'], {id: file.id, name: file.name}),
-                        title: 'Rename',
-                     }],
-                     file.id === 'vibey-host' ? '' : ['i', {
-                        class: 'bi bi-trash dim pointer',
-                        onclick: B.ev ('remove', 'project', file),
-                        title: 'Delete',
-                     }],
-                  ]] : '',
+               file.project ? ['div', {
+                  class: 'bg-black-10 br2 flex flex-auto relative ' + (file.preview && file.preview.length ? 'flex-column overflow-y-auto pa1' : 'f2 items-center justify-center'),
+                  style: style ({
+                     gap: '0.25rem',
+                     'overscroll-behavior': 'contain',
+                  }),
+               }, [
+                  file.preview && file.preview.length ? dale.go (file.preview, function (entry) {
+                     return card (type (entry) === 'object' ? {... entry, entry: true, project: true} : {entry: true, folder: /\/$/.test (entry), name: entry.replace (/\/$/, '')}, 0, true);
+                  }) : ['i', {class: 'bi ' + tileIcon}],
                ]] : file.app ? ['div', {class: 'bg-black-10 br2 f2 flex flex-auto items-center justify-center'}, ['i', {class: 'bi bi-window'}]] : file.folder && small ? ['div', {class: 'bg-black-10 br2 f2 flex flex-auto items-center justify-center'}, ['i', {class: 'bi bi-folder-fill'}]] : file.folder ? ['div', {
-                  class: 'bg-black-10 br2 flex flex-auto flex-column pa1 ' + (mobile ? 'overflow-hidden' : 'overflow-y-auto'),
+                  class: 'bg-black-10 br2 flex flex-auto flex-column overflow-y-auto pa1',
                   style: style ({
                      gap: '0.25rem',
                      'overscroll-behavior': 'contain',
@@ -2975,77 +3098,6 @@ views.list = function () {
                'white-space': 'pre-wrap',
             }],
          ]],
-         mobile ? '' : ['div', {
-            class: 'bg-vdeepnavy flex flex-column flex-shrink-0 items-center pa2 self-start top-0 vh-100 z-999',
-            style: style ({
-               gap: '0.75rem',
-               position: 'sticky',
-               width: '4.5rem',
-            }),
-         }, [
-            ['a', {
-               class: 'db dim',
-               href: 'https://hivibey.com',
-               title: 'vibey',
-            }, ['img', {
-               alt: 'vibey',
-               class: 'bg-vmidnight br3 db pa2',
-               src: '/favicon.svg',
-               style: style ({
-                  height: '3rem',
-                  width: '3rem',
-               }),
-            }]],
-            ['div', {
-               class: 'br3 dim flex items-end justify-center pointer vlightblue',
-               onclick: B.ev ('navigate', 'home'),
-               style: style ({
-                  height: '3rem',
-                  width: '3rem',
-               }),
-               title: 'Home',
-            }, [
-               ['i', {class: 'bi bi-house-fill f3 lh-solid'}],
-               ['i', {class: 'bi bi-tree-fill f5 lh-solid vgreen'}],
-            ]],
-            B.get ('user', 'anonymous') ? ['div', {
-               class: 'br3 dim f3 flex items-center justify-center pointer vlightblue',
-               onclick: B.ev ('navigate', 'login'),
-               style: style ({
-                  height: '3rem',
-                  width: '3rem',
-               }),
-               title: 'Login',
-            }, ['i', {class: 'bi bi-person-walking'}]] : ['div', {
-               class: 'br3 dim f3 flex items-center justify-center pointer vlightblue',
-               onclick: B.ev ('navigate', 'settings'),
-               style: style ({
-                  height: '3rem',
-                  width: '3rem',
-               }),
-               title: 'Settings',
-            }, ['i', {class: 'bi bi-wrench-adjustable'}]],
-            B.view (['recent', 'projects'], function (projects) {
-               return ['div', {
-                  class: 'flex flex-column mt3',
-                  style: style ({
-                     gap: '0.75rem',
-                  }),
-               }, dale.go ((projects || []).slice (0, 3), function (other) {
-                  return ['div', {
-                     class: 'br3 dim f5 flex fw7 items-center justify-center pointer ' + views.projectColor (other.name),
-                     onclick: B.ev ('navigate', 'files/' + other.id),
-                     style: style ({
-                        height: '3rem',
-                        width: '3rem',
-                     }),
-                     title: other.name,
-                  }, dale.go (other.name.split (/[^a-zA-Z0-9]+/).slice (0, 3), function (word) {
-                     return word.charAt (0).toUpperCase ();
-                  }).join ('')];
-               })];
-            }),
-         ]],
          ['div', {
             class: 'flex flex-auto flex-column',
             style: style ({
@@ -3055,15 +3107,46 @@ views.list = function () {
          }, [
             B.view ([['search', 'list', 'folder'], ['search', 'list', 'query'], ['show', 'chats']], function () {
                refresh ();
-               return ['div', {class: 'bg-vdeepnavy flex-shrink-0 pa3'}, [
+               return ['div', {class: 'bg-vdeepnavy flex-shrink-0 pb1 pt2 ' + (mobile ? 'ph2' : 'ph3')}, [
                   ['div', {
-                     class: css.join ('f5 flex fw6 items-center vlightblue', full !== undefined ? '' : 'mb3'),
+                     class: css.join ('f5 flex fw6 items-center vlightblue', full !== undefined ? '' : 'mb2'),
                      style: style ({
                         gap: '0.5rem',
                         'min-width': '0',
                      }),
                   }, [
-                     ['div', {
+                     B.get ('user', 'anonymous') ? ['a', {
+                        class: 'db dim flex-shrink-0',
+                        href: 'https://hivibey.com',
+                        title: 'vibey',
+                     }, ['div', {
+                        'aria-label': 'vibey',
+                        class: 'db pa1',
+                        role: 'img',
+                        style: style ({
+                           height: '2rem',
+                           width: '2rem',
+                        }),
+                     }, ['LITERAL', '<svg xmlns="http://www.w3.org/2000/svg" class="db" viewBox="0 0 18 16" width="100%" height="100%">' + css.vibeyV (css.colors.vnearwhite) + '</svg>']]] : userId && (pseudo || projectId) === userId ? ['div', {
+                        'aria-label': 'vibey',
+                        class: 'db dim flex-shrink-0 pa1 pointer',
+                        onclick: B.ev ('navigate', 'settings'),
+                        role: 'img',
+                        style: style ({
+                           height: '2rem',
+                           width: '2rem',
+                        }),
+                        title: 'Settings',
+                     }, ['LITERAL', '<svg xmlns="http://www.w3.org/2000/svg" class="db" viewBox="0 0 18 16" width="100%" height="100%">' + css.vibeyV (css.colors.vnearwhite) + '</svg>']] : '',
+                     B.get ('user', 'anonymous') || userId && (pseudo || projectId) === userId ? ['i', {class: 'bi bi-chevron-right f6 flex-shrink-0 vmidblue'}] : '',
+                     B.get ('user', 'anonymous') ? (pseudo === 'public' ? '' : [
+                        ['span', {
+                           class: 'dim flex-shrink-0 pointer',
+                           onclick: B.ev ('navigate', 'home'),
+                           title: 'Public projects',
+                        }, [['i', {class: 'bi bi-globe mr1'}], 'public']],
+                        ['i', {class: 'bi bi-chevron-right f6 flex-shrink-0 vmidblue'}],
+                     ]) : ['div', {
                         class: 'dim flex flex-shrink-0 items-end pointer',
                         onclick: B.ev ('navigate', 'home'),
                         title: 'Home',
@@ -3071,15 +3154,19 @@ views.list = function () {
                         ['i', {class: 'bi bi-house-fill f3 lh-solid'}],
                         ['i', {class: 'bi bi-tree-fill f5 lh-solid vgreen'}],
                      ]],
-                     ['i', {class: 'bi bi-chevron-right f6 flex-shrink-0 vmidblue'}],
-                     ['span', {
-                        class: 'dim pointer truncate',
-                        onclick: B.ev ('go', 'list', {
-                           folder: '',
-                           search: '',
-                        }),
-                        title: project || '',
-                     }, project || ''],
+                     userId && (pseudo || projectId) === userId ? '' : [
+                        B.get ('user', 'anonymous') ? '' : ['i', {class: 'bi bi-chevron-right f6 flex-shrink-0 vmidblue'}],
+                        ['span', {
+                           class: 'dim pointer truncate',
+                           onclick: B.ev ('go', 'list', {
+                              0: undefined,
+                              1: undefined,
+                              folder: '',
+                              search: '',
+                           }),
+                           title: project || '',
+                        }, [pseudo === 'public' ? ['i', {class: 'bi bi-globe mr1'}] : '', project || '']],
+                     ],
                      dale.go (folder, function (part, index) {
                         return [
                            ['i', {class: 'bi bi-chevron-right f6 flex-shrink-0 vmidblue'}],
@@ -3111,7 +3198,14 @@ views.list = function () {
                               'Download' + (bytes === undefined ? '' : ' (' + size (bytes) + ')'),
                            ]];
                         }),
-                        mobile && B.get ('user', 'anonymous') ? ['button', {
+                        read || pseudo || mobile ? '' : ['button', {
+                           'aria-label': 'Clear history',
+                           class: 'ba bg-transparent br2 f6 fw6 ph3 pointer pv2 vborderblue-border vgray',
+                           onclick: B.ev ('clear', 'history'),
+                           title: 'Clear history',
+                           type: 'button',
+                        }, ['i', {class: 'bi bi-eraser'}]],
+                        B.get ('user', 'anonymous') ? ['button', {
                            'aria-label': 'Login',
                            class: 'ba bg-transparent br2 f6 fw6 ph3 pointer pv2 vborderblue-border vgray',
                            onclick: B.ev ('navigate', 'login'),
@@ -3121,13 +3215,6 @@ views.list = function () {
                            ['i', {class: 'bi bi-person-walking mr1'}],
                            'Login',
                         ]] : '',
-                        mobile && userId && (pseudo || projectId) === userId ? ['button', {
-                           'aria-label': 'Settings',
-                           class: 'ba bg-transparent br2 f6 fw6 ph3 pointer pv2 vborderblue-border vgray',
-                           onclick: B.ev ('navigate', 'settings'),
-                           title: 'Settings',
-                           type: 'button',
-                        }, ['i', {class: 'bi bi-wrench-adjustable'}]] : '',
                      ]],
                   ]],
                   full !== undefined ? '' : ['div', {
@@ -3144,18 +3231,32 @@ views.list = function () {
                            }),
                         }],
                         ['input', {
-                           class: 'ba bg-vdeepnavy border-box bw1 f5 fw6 outline-0 pr3 vlightblue vmidblue-border w-100',
+                           class: 'ba bg-vdeepnavy border-box bw1 f5 fw6 outline-0 vlightblue vmidblue-border w-100',
                            id: 'search-file',
                            oninput: B.ev ('go', 'list', {raw: '({search: this.value})'}, true),
-                           placeholder: 'Search files',
+                           placeholder: 'Search',
                            style: style ({
                               'border-radius': '0.75rem',
                               height: '3rem',
                               'padding-left': '2.5rem',
+                              'padding-right': '3rem',
                            }),
                            type: 'text',
                            value: search || '',
                         }],
+                        ['button', {
+                           'aria-pressed': B.get ('show', 'chats') ? 'true' : 'false',
+                           class: 'absolute bn f5 flex items-center justify-center pointer project-input-icon ' + (B.get ('show', 'chats') ? 'bg-vpurple vdeepnavy' : 'bg-vhighlightblue vpurple'),
+                           onclick: B.ev ('set', ['show', 'chats'], ! B.get ('show', 'chats')),
+                           style: style ({
+                              'border-radius': '0.5rem',
+                              height: '2.25rem',
+                              right: '0.375rem',
+                              width: '2.25rem',
+                           }),
+                           title: B.get ('show', 'chats') ? 'Show all files' : 'Show only chats',
+                           type: 'button',
+                        }, ['i', {class: 'bi bi-chat-left-dots'}]],
                      ]],
                      read && ! (pseudo && pseudo !== 'public') ? '' : ['button', {
                         'aria-label': 'New file',
@@ -3168,7 +3269,7 @@ views.list = function () {
                         }),
                         title: 'New file',
                      }, ['i', {class: 'bi bi-plus-lg'}]],
-                     read ? '' : ['button', {
+                     read || mobile ? '' : ['button', {
                         'aria-label': 'Delete current file',
                         class: 'bg-vred bn f3 flex flex-shrink-0 items-center justify-center relative vnearwhite ' + (first || second ? 'pointer' : 'o-50'),
                         disabled: ! first && ! second,
@@ -3180,80 +3281,130 @@ views.list = function () {
                         }),
                         title: 'Delete current file',
                      }, [views.tooltip ('U', 'below'), ['i', {class: 'bi bi-x-lg'}]]],
-                     ['button', {
-                        'aria-pressed': B.get ('show', 'chats') ? 'true' : 'false',
-                        class: 'bn f4 flex flex-shrink-0 items-center justify-center pointer ' + (B.get ('show', 'chats') ? 'bg-vpurple vdeepnavy' : 'bg-vhighlightblue vpurple'),
-                        onclick: B.ev ('set', ['show', 'chats'], ! B.get ('show', 'chats')),
-                        style: style ({
-                           'border-radius': '0.75rem',
-                           height: '3rem',
-                           width: '3rem',
-                        }),
-                        title: B.get ('show', 'chats') ? 'Show all files' : 'Show only chats',
-                        type: 'button',
-                     }, ['i', {class: 'bi bi-chat-left-dots'}]],
                   ]],
                ]];
             }),
             (function () {
-               var grid = function () {return B.view ([['apps'], ['list', 'items'], ['list', 'previews'], ['list', 'projects'], ['search', 'list', 'folder'], ['search', 'list', 'query'], ['show', 'chats']], function () {
+               var grid = function () {return B.view ([['apps'], ['list', 'items'], ['list', 'loading'], ['list', 'previews'], ['list', 'projects'], ['search', 'list', 'folder'], ['search', 'list', 'query'], ['show', 'chats']], function () {
                   refresh ();
+                  if (B.get ('list', 'loading')) return ['div', {class: 'flex flex-auto items-center justify-center'}, ['div', {style: style ({transform: 'scale(4)'})}, views.spinny ()]];
                   return ['div', {
-                     class: 'flex-auto overflow-y-auto pa3',
+                     class: 'flex-auto overflow-y-auto pb3 pt1 ' + (mobile ? 'ph2' : 'ph3'),
                      style: style ({
                         'align-content': 'start',
                         display: 'grid',
-                        gap: '1rem',
-                        'grid-template-columns': 'repeat(' + (mobile || first || second ? 1 : 2) + ', minmax(0, 1fr))',
+                        gap: '0.3333rem',
+                        'grid-auto-flow': 'dense',
+                        'grid-template-columns': 'repeat(' + (mobile || first || second ? 1 : 4) + ', minmax(0, 1fr))',
                         'min-width': '0',
+                        'padding-left': first ? '0.1667rem' : undefined,
+                        'padding-right': second ? '0.1667rem' : undefined,
                      }),
-                  }, dale.go (list (), function (file, index) {
-                     return card (file, index);
-                  })];
+                  }, [
+                     B.view (['upload'], function (upload) {
+                        if (! upload) return ['div', {class: 'dn'}];
+                        var settled = upload.filter (function (entry) {return entry.status !== 'queued' && entry.status !== 'uploading';}).length;
+                        return ['div', {
+                           'aria-live': 'polite',
+                           class: 'bg-vnavy br3 flex flex-column overflow-hidden shadow-4 vlightblue',
+                           role: 'status',
+                           style: style ({
+                              border: '0.1875rem solid ' + css.colors [views.projectColor ('upload', true)],
+                              'border-left-width': '0.5rem',
+                              'grid-column': mobile || first || second ? undefined : 'span 2',
+                              height: '11rem',
+                           }),
+                        }, [
+                           ['div', {
+                              class: 'f6 flex flex-shrink-0 fw7 items-center ph2 pv1 ' + views.projectColor ('upload'),
+                              style: style ({gap: '0.5rem'}),
+                           }, [
+                              views.spinny (),
+                              ['span', {class: 'flex-auto'}, 'Uploading'],
+                              ['span', {class: 'f7 o-70'}, settled + ' of ' + upload.length],
+                              ['button', {
+                                 class: 'bg-transparent bn color-inherit f7 fw6 pointer underline',
+                                 onclick: B.ev ('upload', 'cancel'),
+                                 title: 'Cancel uploads',
+                                 type: 'button',
+                              }, [['i', {class: 'bi bi-x-circle mr1'}], 'Cancel']],
+                           ]],
+                           ['div', {
+                              class: 'bg-black-10 br2 f7 flex-auto ma1 overflow-y-auto pa1',
+                              style: style ({'overscroll-behavior': 'contain'}),
+                           }, dale.go (upload, function (entry) {
+                              return ['div', {
+                                 class: 'flex items-center' + (entry.status === 'cancelled' || entry.status === 'skipped' ? ' o-50' : ''),
+                                 style: style ({gap: '0.5rem'}),
+                              }, [
+                                 ['i', {class: 'bi ' + {cancelled: 'bi-slash-circle', done: 'bi-check-lg', failed: 'bi-x-lg', queued: 'bi-clock', skipped: 'bi-check2-all', uploading: 'bi-arrow-up'} [entry.status]}],
+                                 ['span', {class: 'flex-auto truncate', title: entry.name}, entry.name],
+                                 entry.status === 'skipped' ? ['span', {class: 'flex-shrink-0 o-70'}, 'already uploaded'] : '',
+                              ]];
+                           })],
+                        ]];
+                     }),
+                     dale.go (list (), function (file, index) {
+                        return card (file, index);
+                     }),
+                  ]];
                })};
-               var button = function (icon, label, title, onclick) {
-                  return ['button', {
-                     class: 'bg-transparent bn br2 f6 fw6 ml2 pointer vgray',
-                     onclick: onclick,
-                     style: style ({padding: '0.25rem 0.75rem'}),
-                     title: title,
-                     type: 'button',
-                  }, [['i', {class: 'bi mr1 ' + icon}], label]];
-               };
                var main = function (index) {
                   var at = full !== undefined ? 'fp' : index ? 'rp' : 'lp';
                   return ['div', {
-                     class: 'flex-shrink-0 pa3',
+                     class: 'flex-shrink-0 pb3 pt1 ' + (mobile ? 'ph2' : 'ph3'),
                      onmousedown: B.ev (['mrem', ['files', 1 - index], 'focus'], ['mset', ['files', index, 'focus'], true]),
                      style: style ({
+                        'padding-left': at === 'rp' ? '0.1667rem' : undefined,
+                        'padding-right': at === 'lp' ? '0.1667rem' : undefined,
                         width: {fp: '100%', lp: '61.8%', rp: '38.2%'} [at],
                      }),
-                  }, ['div', {class: 'h-100 relative'}, views.pane ('absolute absolute--fill overflow-auto', function () {
-                     return views.filePane ({name: project, read: read}, index, {
+                  }, ['div', {class: 'h-100 relative'}, views.filePane ({name: project, read: read}, index, {
                         actions: [
                            mobile ? '' : dale.go ([
                               ['lp', 'bi-arrow-bar-left', 'Left', 'Shift to the left pane', {0: {name: names [index]}, 1: {name: names [1 - index]}}],
                               ['rp', 'bi-arrow-bar-right', 'Right', 'Shift to the right pane', {0: {name: names [1 - index]}, 1: {name: names [index]}}],
                               ['fp', 'bi-fullscreen', 'Full', 'Show full', {[index]: {full: true, name: names [index]}}],
                            ], function (option) {
-                              if (option [0] !== at) return button (option [1], option [2], option [3], B.ev ('go', 'list', option [4]));
+                              if (option [0] !== at) return views.railButton (option [1], option [2], {
+                                 onclick: B.ev ('go', 'list', option [4]),
+                                 title: option [3],
+                              });
                            }),
-                           button ('bi-x-lg', 'Close', 'Close', B.ev ('go', 'list', {[index]: undefined})),
+                           views.railButton ('bi-x-lg', 'Close', {
+                              onclick: B.ev ('go', 'list', {[index]: undefined}),
+                              title: 'Close',
+                           }),
+                           read || /^APP:\d+$/.test (names [index]) ? '' : views.railButton ('bi-trash', 'Delete', {
+                              onclick: B.ev ('remove', 'file', names [index]),
+                              style: style ({
+                                 'margin-bottom': '0.5rem',
+                                 'margin-top': 'auto',
+                              }),
+                              title: 'Delete file',
+                           }),
                         ],
+                        icon: icon (names [index]),
+                        meta: function () {return B.view (['list', 'items'], function (items) {
+                           var item = dale.stopNot (items, undefined, function (item) {
+                              if (item.name === names [index]) return item;
+                           });
+                           return ['span', item ? size (item.size) + ' · ' + ago (item.mtime) : ''];
+                        })},
                         pill: function () {return B.view ([['apps'], ['list', 'items'], ['search', 'list', 'folder'], ['search', 'list', 'query'], ['show', 'chats']], function () {
                            refresh ();
                            var listed = dale.fil (list (), undefined, function (file) {
                               if (! file.folder && ! file.project && file.name !== names [1 - index]) return file.name;
                            });
                            var position = listed.indexOf (names [index]);
-                           return ['span', {class: 'flex items-center'}, ! listed.length ? '' : dale.go ([
+                           return ['span', {class: 'flex items-center ' + (mobile ? 'flex-column' : '')}, ! listed.length ? '' : dale.go ([
                               [-1, 'bi-chevron-left', 'Previous file', 'previous', 'K'],
                               [1, 'bi-chevron-right', 'Next file', 'next', 'J'],
                            ], function (option) {
                               var next = listed [position === -1 ? (option [0] === 1 ? 0 : listed.length - 1) : (position + option [0] + listed.length) % listed.length];
                               return ['button', {
                                  'aria-label': option [2],
-                                 class: 'bg-transparent bn br-pill pointer pv1 relative vnearwhite',
+                                 class: 'bg-transparent bn br-pill color-inherit f4 pointer pv1 relative' + (B.get ('mobile') ? ' ph0' : ''),
                                  id: option [3] + '-file-' + (index + 1),
                                  onclick: B.ev ('go', 'list', {[index]: {full: B.get ('files', index, 'full'), name: next}}),
                                  title: option [2],
@@ -3261,8 +3412,7 @@ views.list = function () {
                               }, [views.tooltip (option [4], 'below'), ['i', {class: 'bi ' + option [1]}]]];
                            })];
                         })},
-                     });
-                  })]];
+                     })]];
                };
                return ['div', {
                   class: 'flex flex-auto',
@@ -3271,21 +3421,11 @@ views.list = function () {
                   }),
                }, full !== undefined ? main (full) : [first ? main (0) : grid (), second ? main (1) : first ? grid () : '']];
             }) (),
-            B.view ([['new', 'file'], ['new', 'type'], ['list', 'items'], ['upload']], function (newFile, newType, list, upload) {
-               if (upload) return views.modal ({}, [
-                  ['div', {
-                     'aria-live': 'polite',
-                     class: 'flex items-center justify-center',
-                     role: 'status',
-                     style: style ({gap: '1rem'}),
-                  }, [
-                     views.spinny (),
-                     ['span', {class: 'fw6 vnearwhite'}, 'Uploaded ' + upload.done + ' of ' + upload.total],
-                  ]],
-               ]);
+            B.view ([['new', 'file'], ['new', 'type'], ['new', 'upload'], ['list', 'items']], function (newFile, newType, newUpload, list) {
                if (newFile === undefined) return ['div'];
 
                var allowCreation = (function () {
+                  if (newUpload) return true;
                   if ((newFile || '').trim ().length === 0) return 'empty';
                   var name = newFileName (newFile, newType);
                   var conflict = dale.stop (list || [], true, function (file) {
@@ -3294,88 +3434,50 @@ views.list = function () {
                   return conflict ? 'conflict' : true;
                }) ();
 
-               return views.modal ({onclick: B.ev (['rem', 'new', 'file'], ['rem', 'new', 'type'])}, [
+               return views.modal ({onclick: B.ev (['rem', 'new', 'file'], ['rem', 'new', 'type'], ['rem', 'new', 'upload'])}, [
                   ['div', {
-                     class: 'flex items-center justify-between mb3',
+                     class: 'flex flex-wrap mb3',
+                     style: style ({
+                        gap: '0.5rem',
+                        'padding-right': '2rem',
+                     }),
                   }, [
-                     ['div', {
-                        class: 'flex',
-                        style: style ({gap: '0.5rem'}),
+                     ['button', {
+                        class: 'br2 f6 fw6 pointer pv2 relative ' + (mobile ? 'ph2 ' : 'ph3 ') + (newType === 'file' ? 'bg-vgreen bn' : 'ba bg-transparent vborderblue-border vgray'),
+                        onclick: B.ev ('set', ['new', 'type'], 'file'),
                      }, [
-                        ['button', {
-                           class: 'br2 f6 fw6 ph3 pointer pv2 relative ' + (newType === 'file' ? 'bg-vgreen bn' : 'ba bg-transparent vborderblue-border vgray'),
-                           onclick: B.ev ('set', ['new', 'type'], 'file'),
-                        }, [
-                           newType === 'file' ? '' : views.tooltip ('F'),
-                           ['i', {class: 'bi bi-file-text mr1'}],
-                           'File',
-                        ]],
-                        ['button', {
-                           class: 'br2 f6 fw6 ph3 pointer pv2 relative ' + (newType === 'chat' ? 'bg-vgreen bn' : 'ba bg-transparent vborderblue-border vgray'),
-                           onclick: B.ev ('set', ['new', 'type'], 'chat'),
-                        }, [
-                           newType === 'chat' ? '' : views.tooltip ('I'),
-                           ['i', {class: 'bi bi-chat-dots mr1'}],
-                           'Chat',
-                        ]],
-                        ['button', {
-                           class: 'ba bg-transparent br2 f6 fw6 o-40 ph3 pv2 vborderblue-border vgray',
-                           disabled: true,
-                           style: style ({
-                              cursor: 'not-allowed',
-                           }),
-                        }, [
-                           ['i', {class: 'bi bi-code-square mr1'}],
-                           'App',
-                        ]],
-                        projectId === userId ? ['button', {
-                           class: 'ba bg-transparent br2 f6 fw6 ph3 pointer pv2 vborderblue-border vgray',
-                           onclick: B.ev (['rem', 'new', 'file'], ['rem', 'new', 'type'], ['start', 'project']),
-                        }, [
-                           ['i', {class: 'bi bi-box mr1'}],
-                           'Project',
-                        ]] : '',
+                        newType === 'file' ? '' : views.tooltip ('F'),
+                        ['i', {class: 'bi bi-file-text mr1'}],
+                        'File',
                      ]],
-                     ['div', {
-                        class: 'flex items-center',
-                        style: style ({gap: '0.5rem'}),
+                     ['button', {
+                        class: 'br2 f6 fw6 pointer pv2 relative ' + (mobile ? 'ph2 ' : 'ph3 ') + (newType === 'chat' ? 'bg-vgreen bn' : 'ba bg-transparent vborderblue-border vgray'),
+                        onclick: B.ev ('set', ['new', 'type'], 'chat'),
                      }, [
-                        ['span', {class: 'f6 fw6 vmidblue'}, 'Upload'],
-                        ['input', {
-                           hidden: true,
-                           id: 'upload-file',
-                           multiple: true,
-                           onchange: B.ev ('upload', 'file', {raw: 'this.files'}),
-                           type: 'file',
-                        }],
-                        ['input', {
-                           hidden: true,
-                           id: 'upload-folder',
-                           multiple: true,
-                           onchange: B.ev ('upload', 'folder', {raw: 'this.files'}),
-                           type: 'file',
-                           webkitdirectory: true,
-                        }],
-                        ['button', {
-                           class: 'ba bg-transparent br2 f6 fw6 ph3 pointer pv2 relative vborderblue-border vgray',
-                           onclick: "c ('#upload-file').click ()",
-                        }, [
-                           views.tooltip ('U'),
-                           ['i', {class: 'bi bi-file-text mr1'}],
-                           'File',
-                        ]],
-                        ['button', {
-                           class: 'ba bg-transparent br2 f6 fw6 ph3 pointer pv2 relative vborderblue-border vgray',
-                           onclick: "c ('#upload-folder').click ()",
-                        }, [
-                           views.tooltip ('R'),
-                           ['i', {class: 'bi bi-folder mr1'}],
-                           'Folder',
-                        ]],
+                        newType === 'chat' ? '' : views.tooltip ('I'),
+                        ['i', {class: 'bi bi-chat-dots mr1'}],
+                        'Chat',
                      ]],
+                     mobile ? '' : ['button', {
+                        class: 'ba bg-transparent br2 f6 fw6 o-40 ph3 pv2 vborderblue-border vgray',
+                        disabled: true,
+                        style: style ({
+                           cursor: 'not-allowed',
+                        }),
+                     }, [
+                        ['i', {class: 'bi bi-code-square mr1'}],
+                        'App',
+                     ]],
+                     projectId === userId ? ['button', {
+                        class: 'ba bg-transparent br2 f6 fw6 pointer pv2 vborderblue-border vgray ' + (mobile ? 'ph2' : 'ph3'),
+                        onclick: B.ev (['rem', 'new', 'file'], ['rem', 'new', 'type'], ['rem', 'new', 'upload'], ['start', 'project']),
+                     }, [
+                        ['i', {class: 'bi bi-box mr1'}],
+                        'Project',
+                     ]] : '',
                   ]],
                   ['div', {class: 'relative w-100'}, [
-                     newType === 'chat' ? ['span', {
+                     newType === 'chat' && ! newUpload ? ['span', {
                         class: 'absolute f5 fw6 project-input-icon right-1 vmidblue',
                         style: style ({
                            'pointer-events': 'none',
@@ -3391,7 +3493,7 @@ views.list = function () {
                         class: 'ba bg-vdeepnavy border-box f5 outline-0 pr3 vborderblue-border vlightblue w-100',
                         id: 'new-file-input',
                         oninput: B.ev ('set', ['new', 'file']),
-                        placeholder: newType === 'chat' ? 'Name your chat' : 'Name your file',
+                        placeholder: newUpload ? 'Folder to upload into (optional)' : newType === 'chat' ? 'Name your chat' : 'Name your file',
                         style: style ({
                            'border-radius': '0.75rem',
                            height: '3rem',
@@ -3412,8 +3514,37 @@ views.list = function () {
                      {
                         conflict: 'That name\'s taken',
                         empty: 'Enter a name',
-                        true: 'Boom',
+                        true: newUpload ? 'Upload ' + newUpload.length + (newUpload.length === 1 ? ' file' : ' files') : 'Boom',
                      } [allowCreation],
+                  ]],
+                  ['div', {
+                     class: 'f6 flex fw6 items-center justify-center mt3 vgray',
+                     style: style ({gap: '0.5rem'}),
+                  }, [
+                     ['input', {
+                        hidden: true,
+                        id: 'upload-file',
+                        multiple: true,
+                        onchange: B.ev ('set', ['new', 'upload'], {raw: 'Array.from (this.files)'}) + '; this.value = "";',
+                        type: 'file',
+                     }],
+                     ['input', {
+                        hidden: true,
+                        id: 'upload-folder',
+                        multiple: true,
+                        onchange: B.ev ('set', ['new', 'upload'], {raw: 'Array.from (this.files)'}) + '; this.value = "";',
+                        type: 'file',
+                        webkitdirectory: true,
+                     }],
+                     ['button', {
+                        class: 'bg-transparent bn color-inherit fw6 pointer relative underline',
+                        onclick: "c ('#upload-file').click ()",
+                     }, [views.tooltip ('U'), ['i', {class: 'bi bi-file-earmark-arrow-up mr1'}], 'Upload file']],
+                     ['span', '·'],
+                     ['button', {
+                        class: 'bg-transparent bn color-inherit fw6 pointer relative underline',
+                        onclick: "c ('#upload-folder').click ()",
+                     }, [views.tooltip ('R'), ['i', {class: 'bi bi-folder mr1'}], 'Upload folder']],
                   ]],
                ]);
             }),
@@ -3526,97 +3657,100 @@ views.filePane = function (project, index, extras) {
       var isMd = ! isBinary && file.name.match (/\.md$/);
       var isHtml = ! isBinary && file.name.match (/\.html?$/);
 
-      var fileHeader = ['div', {class: 'flex items-center mb2'}, [
+      var frame = function (body) {
+         return ['div', {
+            class: 'absolute absolute--fill bg-vdeepnavy br3 flex flex-column overflow-hidden shadow-4 vlightblue',
+            style: style ({
+               border: '0.1875rem solid ' + css.colors [views.projectColor (file.name, true)],
+               'border-left-width': '0.5rem',
+            }),
+         }, [
             ['div', {
-               class: 'bg-vhighlightblue br-pill flex items-center vnearwhite',
+               class: 'absolute bottom-0 flex flex-column items-center pt2 right-0 top-0 ' + views.projectColor (file.name),
                style: style ({
-                  gap: '0.5rem',
-                  padding: '0.5rem 0.5rem 0.5rem 1.25rem',
+                  gap: '0.25rem',
+                  width: B.get ('mobile') ? '3.5rem' : '5rem',
                }),
             }, [
-               ['span', {class: 'fw6 ' + views.projectColor (file.name, true)}, views.iconAndName (file.name)],
-               file.actions ? ['button', {
+               ['i', {
+                  class: 'bi lh-solid mb1 ' + extras.icon,
+                  style: style ({
+                     'font-size': '1.75rem',
+                  }),
+               }],
+               extras.pill (),
+               views.railButton ('bi-link-45deg', 'Link', {
+                  href: isApp ? appUrl : '/f/' + filePath (file.name),
+                  target: '_blank',
+                  title: 'Open file directly',
+               }),
+               ! isChat && (isMd || isHtml) && ! project.read ? [
+                  views.railButton ('bi-eye', 'View', {
+                     onclick: B.ev ('set', ['files', index, 'mode'], 'view'),
+                     title: 'View',
+                  }, mode !== 'edit', mode === 'edit' ? 'I' : ''),
+                  views.railButton ('bi-pencil', 'Edit', {
+                     onclick: B.ev ('set', ['files', index, 'mode'], 'edit'),
+                     title: 'Edit',
+                  }, mode === 'edit', mode !== 'edit' ? 'I' : ''),
+               ] : '',
+               isChat || (! isBinary && (! (isMd || isHtml) || mode === 'edit')) ? B.view (['search', 'content', index, 'query'], function (query) {
+                  return views.railButton ('bi-search', 'Search', {
+                     'aria-expanded': query !== undefined ? 'true' : 'false',
+                     onclick: B.ev ('set', ['search', 'content', index, 'query'], query === undefined ? '' : undefined),
+                     title: isChat ? 'Search messages' : 'Search text',
+                  }, query !== undefined, '/');
+               }) : '',
+               (file.name === 'vibey/access.md' || file.name === 'vibey/cron.md') && ! project.read ? views.railButton ('bi-arrow-repeat', 'Update', {
+                  onclick: B.ev ('update', 'vibey', index, file.name.slice (6, -3)),
+                  title: 'Sync ' + file.name.slice (6, -3) + ' from ' + file.name,
+               }) : '',
+               extras.actions,
+            ]],
+            ['div', {
+               class: 'flex flex-shrink-0 items-center ph2 pv1 ' + views.projectColor (file.name),
+               style: style ({
+                  gap: '0.5rem',
+                  height: '2.618rem',
+                  'margin-right': B.get ('mobile') ? '3.5rem' : '5rem',
+               }),
+            }, [
+               ['div', {
+                  class: 'f6 fw7 truncate',
+                  title: file.name,
+               }, isApp ? 'Port ' + file.name.slice (4) : file.name],
+               isApp ? '' : ['button', {
                   'aria-label': 'Rename file',
-                  class: 'bg-vhighlightblue bn br2 f6 fw6 ml3 pointer relative vnearwhite',
+                  class: 'bg-transparent bn color-inherit f6 flex-shrink-0 pointer relative',
                   onclick: B.ev ('set', ['edit', 'file'], {
                      newName: file.name,
                      oldName: file.name,
                   }),
-                  style: style ({
-                     padding: '0.25rem 0.75rem',
-                  }),
                   title: 'Rename file',
-               }, [views.tooltip ('Y'), ['i', {class: 'bi bi-pencil mr1'}], 'Rename']] : '',
-               file.actions ? ['button', {
-                  class: 'bg-vhighlightblue bn br2 f6 fw6 ml2 pointer vnearwhite',
-                  onclick: B.ev ('download', 'file', index),
-                  style: style ({
-                     padding: '0.25rem 0.75rem',
-                  }),
-                  title: 'Download file',
-               }, [['i', {class: 'bi bi-download mr1'}], 'Download']] : '',
+                  type: 'button',
+               }, [views.tooltip ('Y', 'below'), ['i', {class: 'bi bi-pencil'}]]],
                isApp ? '' : ['button', {
-                  'aria-expanded': file.actions ? 'true' : 'false',
-                  'aria-label': file.actions ? 'Hide file actions' : 'Show file actions',
-                  class: 'bg-transparent bn br-pill pointer pv1 vnearwhite',
-                  onclick: B.ev ('set', ['files', index, 'actions'], ! file.actions),
-                  title: file.actions ? 'Hide file actions' : 'Show file actions',
+                  'aria-label': 'Download file',
+                  class: 'bg-transparent bn color-inherit f6 flex-shrink-0 pointer',
+                  onclick: B.ev ('download', 'file', index),
+                  title: 'Download file',
                   type: 'button',
-               }, ['i', {class: 'bi bi-chevron-' + (file.actions ? 'left' : 'right')}]],
-               extras.pill (),
+               }, ['i', {class: 'bi bi-download'}]],
+               ['div', {class: 'f7 flex-shrink-0 ml-auto o-70'}, extras.meta ()],
             ]],
-            ['div', {class: 'flex items-center ml-auto'}, [
-               ['a', {
-                  class: 'bg-transparent br2 f6 fw6 mr2 no-underline pointer vgray',
-                  href: isApp ? appUrl : '/f/' + filePath (file.name),
-                  style: style ({padding: '0.25rem 0.75rem'}),
-                  target: '_blank',
-                  title: 'Open file directly',
-               }, [['i', {class: 'bi bi-link-45deg mr1'}], 'Link']],
-               ! isChat && (isMd || isHtml) && ! project.read ? ['div', {class: 'flex'}, [
-                  ['span', {
-                     class: 'br2 f6 fw6 mr2 pointer relative ' + (mode !== 'edit' ? 'bg-vhighlightblue vnearwhite' : 'vgray'),
-                     onclick: B.ev ('set', ['files', index, 'mode'], 'view'),
-                     style: style ({
-                        padding: '0.25rem 0.75rem',
-                     }),
-                  }, [mode === 'edit' ? views.tooltip ('I') : '', ['i', {class: 'bi bi-eye mr1'}], 'View']],
-                  ['span', {
-                     class: 'br2 f6 fw6 pointer relative ' + (mode === 'edit' ? 'bg-vhighlightblue vnearwhite' : 'vgray'),
-                     onclick: B.ev ('set', ['files', index, 'mode'], 'edit'),
-                     style: style ({
-                        padding: '0.25rem 0.75rem',
-                     }),
-                  }, [mode !== 'edit' ? views.tooltip ('I') : '', ['i', {class: 'bi bi-pencil mr1'}], 'Edit']],
-               ]] : ['div'],
-               isChat || (! isBinary && (! (isMd || isHtml) || mode === 'edit')) ? B.view (['search', 'content', index, 'query'], function (query) {
-                  return ['button', {
-                     'aria-expanded': query !== undefined ? 'true' : 'false',
-                     class: 'bn br2 f6 fw6 ml2 pointer relative ' + (query !== undefined ? 'bg-vhighlightblue vnearwhite' : 'bg-transparent vgray'),
-                     onclick: B.ev ('set', ['search', 'content', index, 'query'], query === undefined ? '' : undefined),
-                     style: style ({padding: '0.25rem 0.75rem'}),
-                     title: isChat ? 'Search messages' : 'Search text',
-                     type: 'button',
-                  }, [views.tooltip ('/', 'below'), ['i', {class: 'bi bi-search mr1'}], 'Search']];
-               }) : '',
-               extras.actions,
-               (file.name === 'vibey/access.md' || file.name === 'vibey/cron.md') && ! project.read ? ['button', {
-                  class: 'bg-vgreen bn br2 f6 fw6 ml2 pointer vdeepnavy',
-                  onclick: B.ev ('update', 'vibey', index, file.name.slice (6, -3)),
-                  style: style ({padding: '0.25rem 0.75rem'}),
-                  title: 'Sync ' + file.name.slice (6, -3) + ' from ' + file.name,
-                  type: 'button',
-               }, [['i', {class: 'bi bi-arrow-repeat mr1'}], 'Update ' + file.name.slice (6, -3)]] : '',
-            ]],
+            ['div', {
+               class: 'flex flex-auto flex-column overflow-auto pt2 ' + (isChat ? '' : 'pb2 pr2'),
+               style: style ({
+                  'margin-right': isChat ? undefined : B.get ('mobile') ? '3.5rem' : '5rem',
+                  'min-height': '0',
+               }),
+            }, body],
          ]];
+      };
 
-      if (isChat) return ['div', {class: 'flex flex-auto flex-column'}, [
-         fileHeader,
-         views.chat (project.read, file.name, index),
-      ]];
+      if (isChat) return frame ([views.chat (project.read, file.name, index)]);
 
-      return ['div', {class: 'flex flex-auto flex-column'}, [
-         fileHeader,
+      return frame ([
          media ? media :
          isApp ? ['div', {class: 'flex-auto relative'}, [
             ['iframe', {
@@ -3725,7 +3859,7 @@ views.filePane = function (project, index, extras) {
             }],
          ]] : (isMd && mode === 'view') ?
             ['div', {
-               class: 'flex-auto lh-copy overflow-auto vgray',
+               class: 'flex-auto lh-copy overflow-auto ph3 pv2 vgray',
                opaque: true,
             }, ['LITERAL', localPaths (marked.parse (content [index] || '', {breaks: true}), file.name.split ('/').slice (0, -1).join ('/'))]]
             : ['div', {
@@ -3769,7 +3903,7 @@ views.filePane = function (project, index, extras) {
             }),
             ]];
          }) : '',
-      ]];
+      ]);
    });
 }
 
@@ -4331,7 +4465,10 @@ views.chat = function (read, name, index) {
             });
             return ['div', {
                class: 'flex flex-auto flex-column',
-               style: style ({'min-height': 0}),
+               style: style ({
+                  'margin-right': mobile ? '4rem' : '5.5rem',
+                  'min-height': 0,
+               }),
             }, [
                ['div', {
                   class: 'flex flex-auto relative',
@@ -4404,10 +4541,10 @@ views.chat = function (read, name, index) {
          // Draft
          // Hide the draft without a session or write access.
          read ? '' : ['div', {
-            class: 'flex flex-column flex-shrink-0',
+            class: 'bg-vdeepnavy flex flex-column flex-shrink-0 pb2 ph2 relative',
             style: style ({
                'border-top': '0.1875rem solid ' + css.colors.vborderblue,
-               height: '20%',
+               height: '30%',
             }),
          }, [
             B.view ([['messages', index], ['user', 'credentials']], function (message, credentials) {
