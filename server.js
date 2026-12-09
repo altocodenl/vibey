@@ -3147,6 +3147,16 @@ var routes = [
             }
          );
 
+         var promptEntries = prompt.split (/^(?=əəə head [0-9a-f-]{36}\n)/m);
+         var headOf = function (entry) {return entry.slice (0, entry.search (/^əəə body /m))};
+         var freshAt = promptEntries.findLastIndex (function (entry) {return entry.slice (headOf (entry).length).replace (/^əəə body [^\n]*\n/, '').trim () === 'fresh'});
+         if (freshAt > -1) {
+            var mainAt = promptEntries.slice (0, freshAt).findLastIndex (function (entry) {return /^from main\.md$/m.test (headOf (entry))});
+            prompt = 'Earlier messages in this chat are omitted from your context. If the user refers to something previous, search the current chat file for it.\n\n' + promptEntries.filter (function (entry, index) {
+               return index >= freshAt || index === mainAt || /^from systemPrompt$/m.test (headOf (entry));
+            }).join ('');
+         }
+
          prompt = 'Current chat file: ' + JSON.stringify (rq.body.file) + '\n\n' + prompt;
 
          if (rq.test) var aiResult = await new Promise (function (resolve) {
@@ -3332,16 +3342,16 @@ var routes = [
             if (! start) return;
 
             var lines = text.slice (start.index).split ('\n');
-            var op = /^tool-call: (read|write|edit|run|agent)(?: ([^\s:]+))?$/.exec (lines [0]);
-            if (! op) return {error: 'Expected tool-call: read|write|edit|run|agent [projectId]'};
+            var op = /^tool-call: (read|write|edit|run|agent|client-run)(?: ([^\s:]+))?$/.exec (lines [0]);
+            if (! op) return {error: 'Expected tool-call: read|write|edit|run|agent|client-run [projectId]'};
             var projectId = op [2] || rq.projectId;
             op = op [1];
-            if (op === 'agent' && projectId !== rq.projectId) return {error: 'agent only works on the current project'};
+            if ((op === 'agent' || op === 'client-run') && projectId !== rq.projectId) return {error: op + ' only works on the current project'};
 
             var description = lines [1];
             if (! description || ! description.trim ()) return {error: 'Expected a description on line 2'};
 
-            var key = op === 'run' ? 'command' : 'path';
+            var key = op === 'run' || op === 'client-run' ? 'command' : 'path';
             var prefix = key + ': ';
             if (! lines [2] || ! lines [2].startsWith (prefix)) {
                return {error: 'Expected ' + prefix + '... on line 3'};
@@ -3351,7 +3361,7 @@ var routes = [
 
             var call = {op: op, description: description, projectId: projectId};
             call [key] = value;
-            if (op === 'read' || op === 'run') return call;
+            if (op === 'read' || op === 'run' || op === 'client-run') return call;
 
             if (op === 'write') {
                if (lines.length < 4) return {error: 'Expected file content starting on line 4'};
@@ -3448,7 +3458,7 @@ var routes = [
             if (! toolCall.error) {
                output = output.trimEnd ();
                var toolCallLines = toolCallText.split ('\n');
-               if (toolCall.op === 'read' || toolCall.op === 'run') toolCallLines = toolCallLines.slice (0, 3);
+               if (toolCall.op === 'read' || toolCall.op === 'run' || toolCall.op === 'client-run') toolCallLines = toolCallLines.slice (0, 3);
                toolCallText = toolCallLines.join ('\n');
             }
          }
@@ -3493,6 +3503,11 @@ var routes = [
          if (result.code) throw result;
          redis ('hset', 'project:' + rq.projectId, 'last', now ());
          if (! toolCall) break;
+
+         if (toolCall.op === 'client-run') {
+            await project.edit (rq.project, rq.body.file, toolHead, toolHead.replace ('\npending 1\n', '\nt-end ' + now () + '\n'));
+            break;
+         }
 
          var toolResult = turn >= 49 ? {code: 1, error: 'Tool-call limit reached (50 AI responses).'} : await makeToolCall (toolCall, function (chunk) {
             output += chunk.toString ('utf8');

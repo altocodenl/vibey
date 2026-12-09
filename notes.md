@@ -1,5 +1,66 @@
 # Vibey development notes
 
+## 2026-12-09
+
+https://paulgraham.com/sun.html
+"It's not true that there's nothing new under the sun. There are some domains where there's almost nothing new. But there's a big difference between nothing and almost nothing, when it's multiplied by the area under the sun."
+
+https://paulgraham.com/ds.html
+"Some startups could be entirely manual at first. If you can find someone with a problem that needs solving and you can solve it manually, go ahead and do that for as long as you can, and then gradually automate the bottlenecks. It would be a little frightening to be solving users' problems in a way that wasn't yet automatic, but less frightening than the far more common case of having something automatic that doesn't yet solve anyone's problems."
+
+"Do less: most things don't work." -- Bryan Johnson
+
+Things holding me back from using vibey more:
+- Autobackups not in place.
+- Doing another round of security hardening.
+- The discomfort of moving files from project to project.
+- Being able to quickly switch accounts without re-logging in.
+- Not being able to run vibey inside vibey, for developing it.
+- No email support.
+- No proper engine support.
+- No thumbnails and no paging of large projects, especially when running on mobile data.
+- Things don't refresh as often as they should (especially, tile lists).
+- Make claude code and codex burn less cached contexts on start.
+
+I'm quite torn between making vibey work for me, and making it work for a hypothetical other that''s still very vague.
+
+Perhaps it could work to have the home project automatically have access to other projects (I think I even wrote this before). Someone has to be root, otherwise, where's the thrill?
+
+The new UI works very well, or rather, well enough to make vibey usable.
+
+Before, when it was difficult to build things, you had to be careful about what to build because you could not build everything. Now, with AI you can build almost everything far more quickly, but most of it wouldn't matter anyway, so you also have to be careful on what you focus on.
+
+Major idea: lighter apps, just in the frontend in vibey. Currently, any apps that are run inside vibey have their own point, therefore their own backend. This is fine (I'd dare say necessary) for requests done to that app from outside vibey. But what if you only want to use an app inside vibey? You probably wouldn't need a server, you can just have a client app that sends commands to the vibey API directly. I've been too traditional in my conception of the app as a backend + frontend that runs on a port. That might be less general than I thought.
+Examples of vibey client apps:
+- Something to look at redis (or postgres): see what keys are in there, perhaps manipulate a bit. A nice UI for the redis CLI. This would be against a local redis or postgres
+- Something to look at pictures, or even organize them: detect duplicates, help me tag things, etc. It would just run commands against the vibey project, with the credentials of whoever is logged in. It just works.
+
+Now, how would these client-side apps work?
+- You have a .js file that has the code of the app: logic & views.
+- The .js file can be edited by your agent in the same project, so you can iterate on the app.
+- If by diabolical mimicry vibey had the logic of your custom app in it, that logic would be contained in a few responders and 1-2 views in client.js, views which would be loaded onto a pane. Since we cannot and wouldn't want to do this, we still need to approximate it.
+- The iframe sucks. Let's try to play with live wire and load the js directly. We'd have to provide logic for mounting and dismounting. So we'd expect two functions in that js, exported as an object: mount & dismount. We'd call that with events. Within that mount, you set up the entire app. The question is, where? We can just pass the id of the element where all the redrawing can happen. We'd treat it as an opaque element, from gotoB, so it does its own redrawing. Whether you want to use gotoB or not is up to you; if you want to use react, you'd have to load it dynamically with js, which sounds like a nightmare but perhaps agents could do it. For now, I'm going to focus on the gotoB case.
+- What would then an "app" be? It'd be a .js file that, when loaded, actually loads the app in a pane. We could have a "load" button to do that, quite naturally. As long as it respects convention, we'd be fine. When the pane is closed or another resource is opened in it, we run the unmount logic and are done with it. The functions should be `load` and `close`.
+- Daring to dream a bit further: could you have these apps work for people outside vibey? No. But if they'd log in, and have read access to a folder on a project, could they see and use the app? Absolutely, though they could also see the other files they have access to; which is fine. But you could just give them a link to the app itself opened as a full pane and they could see it. It's intriguing to see how far this could be taken.
+
+With this, I'm again now strongly feeling that the core contribution of vibey is not just the chat, but also having a few system primitives available as web API calls, with id/auth taken care of already.
+
+If you needed a server, could things be easier? Could the server be a sort of lambda script that runs on every call, rather than an ongoing process that has to be kept alive? Could we have good defaults for logs with destek? When the host is running as a process, there's less need to have every app be a process.
+
+Update: it really works!! Now, I need a way to let the agent into an app, so that it can poke and debug. It'd be incredible to be able to do that, in the browser. What should be the way to connect the agent to the client?
+I think I have the mechanism: it is a tool call that is interpreted by the browser, when the browser gets it, it sends back data in the chat. I can't f*ing believe it, that could be it.
+Who responds? First come, first serve: the client that sees it first, marks it by replying to it. The second client, if it sees that reply, doesn't react.
+the AI runs end waiting for the response. That tool call is a request that's async, just in the chat. Then the client responds. The client acts as a server.
+
+I'm losing my mind, it's working, the feedback loop is complete. Agents can iterate on apps in the browser and see what you see, through calls that go in the chat.
+
+At this stage, I think notifications should be a convention on top of a chat where you're notified. The chat is the organizing principle.
+
+DONE:
+- Client side apps.
+- Fresh button on chats.
+- client-run calls!
+
 ## 2026-12-08
 
 https://paulgraham.com/earn.html

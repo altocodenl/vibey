@@ -182,7 +182,7 @@ window.addEventListener ('unhandledrejection', function (ev) {
 
 // *** GLOBALS (we need these to be outside the store for performance reasons) ***
 
-var content = [], editor = [];
+var clientRuns = {}, content = [], editor = [];
 
 // *** RESPONDERS ***
 
@@ -1347,6 +1347,40 @@ B.mrespond ([
       });
    }],
 
+   ['change', [/^(project|files)$/], {match: B.changeResponder, priority: -1000}, function (x) {
+      dale.go ([0, 1], function (index) {
+         var mount = c ('#client-app-' + (index + 1)), running = B.get ('clientApp', index) || {}, name = B.get ('files', index, 'name');
+         if (! running.element && ! mount) return;
+         if (running.element === mount && running.source === content [index]) return;
+         if (running.element) {
+            try {
+               running.app.close ();
+            }
+            catch (error) {}
+            c ({selector: '*', from: running.element}, function (child) {
+               if (B.responders [child.id]) B.forget (child.id);
+            });
+            running.element.innerHTML = '';
+         }
+         B.call (x, 'mset', ['clientApp', index], mount ? {
+            element: mount,
+            name: name,
+            source: content [index],
+            state: running.name === name ? running.state : undefined,
+         } : {
+            name: running.name,
+            state: running.state,
+         });
+         if (mount) try {
+            B.call (x, 'mset', ['clientApp', index, 'app'], new Function (content [index] + '\n//# sourceURL=' + name) ());
+            B.get ('clientApp', index, 'app').load (mount.id, ['clientApp', index, 'state']);
+         }
+         catch (error) {
+            B.call (x, 'snackbar', 'error', 'There was a problem running ' + name + ': ' + error.message);
+         }
+      });
+   }],
+
    ['change', ['search', 'content', /^\d$/, 'query'], function (x) {
       B.call (x, 'highlight', 'content', x.path [2]);
    }],
@@ -1643,10 +1677,45 @@ B.mrespond ([
       });
    }],
 
+   ['change', [/^(content|files)$/], {match: B.changeResponder}, function (x) {
+      dale.go ([0, 1], function (index) {
+         var name = B.get ('files', index, 'name') || '';
+         if (B.get ('project', 'read') || ! /\.chat\.md$/.test (name) || type (content [index]) !== 'string') return;
+         var last = content [index].split (/^(?=əəə head )/m).pop ();
+         var call = last.match (/^əəə head ([0-9a-f-]{36})\nfrom shell\n[^]*?\nto ([0-9a-f-]{36})\nəəə body [0-9a-f-]{36}\ntool-call: client-run\n.*\ncommand: (.+)\n\nResult:\n*$/);
+         if (! call || /\npending 1\n/.test (last) || clientRuns [call [1]]) return;
+         var model = (content [index].match (new RegExp ('^əəə head ' + call [2] + '\\nfrom (ai-\\S+)$', 'm')) || []) [1];
+         if (! model) return;
+         var human = dale.stopNot (content [index].split (/^əəə head /m).slice (1).reverse (), undefined, function (entry) {
+            var from = (entry.slice (0, entry.search (/^əəə body /m)).match (/^from (.+)$/m) || []) [1];
+            if (from && ! /^(ai-|client$|cron$|main\.md$|shell$|systemPrompt$|token$)/.test (from)) return from;
+         });
+         if (human !== (B.get ('user', 'id') || 'local')) return;
+         clientRuns [call [1]] = true;
+         Promise.resolve ().then (function () {
+            return new Function ('return (' + call [3] + '\n)') ();
+         }).then (function (value) {
+            return String (JSON.stringify (value, null, 3));
+         }).catch (function (error) {
+            return 'Error: ' + (error && error.message || error);
+         }).then (function (result) {
+            B.call (x, 'post', '/project/message', {
+               body: result,
+               file: name,
+               from: 'client',
+               to: model,
+            }, function (x, error) {
+               if (error) return B.call (x, 'snackbar', 'error', 'There was a problem sending the result of client-run');
+               if (B.get ('files', index, 'name') === name) B.call (x, 'read', 'file', index);
+            });
+         });
+      });
+   }],
+
    ['create', 'message', function (x, index, to, body) {
       var name = B.get ('files', index, 'name');
       // On mobile, CodeMirror reads text the keyboard is still composing only after a delay: read it now and send what the editor shows.
-      if (editor [index] && c ('#chat-editor-' + (index + 1))) {
+      if (body !== 'fresh' && editor [index] && c ('#chat-editor-' + (index + 1))) {
          editor [index].display.input.ensurePolled ();
          body = editor [index].getValue ();
       }
@@ -3371,6 +3440,10 @@ views.list = function () {
                                  title: option [3],
                               });
                            }),
+                           read || ! /\.chat\.md$/.test (names [index]) ? '' : views.railButton ('bi-eraser', 'Fresh', {
+                              onclick: B.ev ('create', 'message', index, 'all', 'fresh'),
+                              title: 'Fresh context: AI messages after this see only the system prompt, main.md and what follows',
+                           }),
                            views.railButton ('bi-x-lg', 'Close', {
                               onclick: B.ev ('go', 'list', {[index]: undefined}),
                               title: 'Close',
@@ -3656,6 +3729,7 @@ views.filePane = function (project, index, extras) {
       var isBinary = isApp || media || content [index] instanceof Uint8Array;
       var isMd = ! isBinary && file.name.match (/\.md$/);
       var isHtml = ! isBinary && file.name.match (/\.html?$/);
+      var isClientApp = ! isBinary && file.name.match (/\.app\.js$/);
 
       var frame = function (body) {
          return ['div', {
@@ -3694,6 +3768,10 @@ views.filePane = function (project, index, extras) {
                      title: 'Edit',
                   }, mode === 'edit', mode !== 'edit' ? 'I' : ''),
                ] : '',
+               isClientApp && ! project.read ? views.railButton (mode === 'run' ? 'bi-stop' : 'bi-play', mode === 'run' ? 'Stop' : 'Run', {
+                  onclick: B.ev ('set', ['files', index, 'mode'], mode === 'run' ? 'edit' : 'run'),
+                  title: mode === 'run' ? 'Stop app' : 'Run app',
+               }) : '',
                isChat || (! isBinary && (! (isMd || isHtml) || mode === 'edit')) ? B.view (['search', 'content', index, 'query'], function (query) {
                   return views.railButton ('bi-search', 'Search', {
                      'aria-expanded': query !== undefined ? 'true' : 'false',
@@ -3760,6 +3838,11 @@ views.filePane = function (project, index, extras) {
             }],
          ]] :
          content [index] === undefined ? ['div', {class: 'flex flex-auto items-center justify-center'}, views.spinny ()] :
+         isClientApp && mode === 'run' ? ['div', {
+            class: 'flex-auto overflow-auto',
+            id: 'client-app-' + (index + 1),
+            opaque: true,
+         }] :
          B.get ('sqlite', index, 'name') === file.name ? B.view (['sqlite', index], function (sqlite) {
             if (! sqlite) return ['div'];
             var center = function (contents) {return ['div', {class: 'flex flex-auto items-center justify-center vgray'}, contents]};
@@ -3976,7 +4059,7 @@ views.chat = function (read, name, index) {
    };
 
    var parseToolResult = function (b) {
-      var match = b.match (/^tool-call: (agent|edit|read|run|write)(?:\n|$)/);
+      var match = b.match (/^tool-call: (agent|client-run|edit|read|run|write)(?:\n|$)/);
       if (! match) return;
       var op = match [1];
       var rest = b.slice (match [0].length);
@@ -4008,7 +4091,7 @@ views.chat = function (read, name, index) {
          tool.results = tool.result ? tool.result.split ('\n') : [];
          return tool;
       }
-      if (op === 'run') {
+      if (op === 'run' || op === 'client-run') {
          var cmdMatch = header.match (/^command: (.+)/);
          tool.command = cmdMatch ? cmdMatch [1] : '';
       }
@@ -4037,6 +4120,7 @@ views.chat = function (read, name, index) {
    var renderToolResult = function (tool) {
       var icons = {
          agent: 'bi-robot',
+         'client-run': 'bi-window',
          edit: 'bi-pencil',
          read: 'bi-eye',
          run: 'bi-terminal',
@@ -4044,6 +4128,7 @@ views.chat = function (read, name, index) {
       };
       var opColors = {
          agent: css.colors.vturquoise,
+         'client-run': css.colors.vgold,
          edit: css.colors.vorange,
          read: css.colors.vlightblue,
          run: css.colors.vpurple,
@@ -4137,7 +4222,7 @@ views.chat = function (read, name, index) {
                   color: css.colors.vgray,
                   'min-width': 0,
                }),
-            }, tool.op === 'run' ? tool.command : (tool.path || '').replace (/^\/project\//, '')],
+            }, tool.op === 'run' || tool.op === 'client-run' ? tool.command : (tool.path || '').replace (/^\/project\//, '')],
          ]],
          tool.op === 'edit' && tool.oldText !== undefined ? ['div', [
             ['div', {
@@ -4337,7 +4422,7 @@ views.chat = function (read, name, index) {
                   return B.view (['messages', index, 'cancelling', messageId], function (cancelling) {
                      return ['button', {
                         'aria-label': 'Stop message ' + messageIndexes [messageId.toLowerCase ()],
-                        class: 'bn br2 db f7 fw7 mt2 ph2 pointer pv1 relative vnearwhite',
+                        class: 'bg-vred bn br2 db f7 fw7 mt2 ph2 pointer pv1 relative white',
                         disabled: !! cancelling,
                         onclick: B.ev ('cancel', 'message', index, messageId),
                         type: 'button',
