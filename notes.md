@@ -1,5 +1,72 @@
 # Vibey development notes
 
+## 2026-12-10
+
+Vibey will ship with destek! More precisely, vibey-host. So this can be a good test for deployments, and to already have those logs in a readable, searchable format.
+
+Thinking about why vibey is built around the chat. The TODIS theory I worked on last year was based around the concept of all computation as communication. At the time, I thought this was because we're social creatures, so a good theory of computation would follow our social primitive, communication, so it would be intelligible to us. It also helped that I've been forever imprinted with Gleick's start of The Information (the talking drums). But what if actually communication is the key to understanding autopoiesis? Rather than a single representation of the world, autopoiesis could be understood as meaning created by communication between different parts. The making of the network is the communication between its parts, and this goes to the lowest levels of scale. It reminds me of "all matter is interaction".
+
+Better naming: instead of "client-side apps", call them "client apps" (vs "server apps"). Server apps are those that require a process to be running.
+
+Technically, destek could be a client app, if it ran inside vibey, but let's not make it like that so that others can use destek outside of vibey.
+
+Client-run can be used for agents to see the state of your page, so they have context on what you're seeing.
+
+How can we integrate server apps better into the vibey flow? 1) control their start/stop from the UI; 2) see their logs.
+To expect them to conform to a vibey format is too much. We can use softer, but useful conventions in how we run them: 1) append (not recreate) the output to <app executable>.log (it won't be rotated per day, but it's OK for now); 2) poll those logs and show them in the UI when the app is marked as running.
+
+Just realized that the vibey host has two volumes attached, a data volume and a regular "project" volume. Must move this to one volume, vibey-host proper.
+
+Why does the list of tiles still look messy?
+
+
+DONE:
+- Rename client-side apps to "client" apps, distinguish them from "server" apps in the prompt.
+- Change prompt to say that the app itself can be driven through client-run, if the user wants to see something. Explain the URL client structure there briefly. Also explain that that can help you see the context of what the user is looking at, if that's required by the question.
+- Fix for empty stdout in line 2220, also in other possible instances (check)
+- Make favicon rotate respective to UTC minutes (onload only)
+- onbeforeunload also for unsaved edits
+- Close should be on the top right of the pane. Move the "type" icon to the top left of the pane, also when the pane is closed and you're just showing the preview.
+- Remove the "outer" delete button, make + wider in its place.
+- vim option: relative lines.
+- In small tile view, make icons for project show like those on the pane (bigger, with text below)
+- Add text for rename and download in the top pane
+- Use the full width of the tile (including the right pane) to print the name of the file and the size and time ago.
+- Please move rename and download to the right pane, at the bottom
+- Omit showing extensions in the names (strip any .whatever, or .chat.md, but only if they're short extensions). But keep .chat, actually.
+- Add delete buttons on the outer views of files too, not just folders
+- Preserve edit mode when switching an editor pane
+- On folder or project previews, after M items, show however many are left in a summary ("N more...")
+- On mobile, if there's a folder or more in the breadcrumb, hide the download button. Make breadcrumbs take more lines if we run out of horizontal space.
+- When requesting /f/<folder path>, give a 404 instead of a 500 (also add a test)
+- When pane is full, bleed onto the side and bottom edges
+- The 2x height for projects doesn't work, shrink it to half. Same for folders in the home project.
+- When tool calls start to happen, already apply the correct formatting, so that code outputs from LLMs (or outputs of client-run) don't look like human-readable text.
+- Don't allow to open vibey-host (port 5353) inside vibey-host, also put the vibey logo there to make it clear what it is.
+- When on the dialog box of the chat, when targeting shell, typing "Up" should bring the previous command, only if the cursor is at the initial position
+- Poll everywhere every n seconds (lists), not just on certain files or chats.
+- Log also calls to projects, without detail, just the top-level info, for debugging errors & performance.
+- Light/dark mode as user preference or system
+- Merge vibey-host-project volume into vibey-host, by making /project as a symlink to /app/data/project. It's OK if we lose the info inside vibey-host-project, but we need a migration to delete that project and volume. And change the logic of find on vibey-host so it follows symlinks (-H). Deployment is simply a normal deploy (no rebuild needed) and I can run the migration to delete the old vibey-host-project volume at my leisure.
+- Ship destek & integrate logs. This requires a deploy with rebuild.
+
+I need to make destek's client into a vibey client app, so I can have an agent running queries in it.
+
+On destek integration:
+- destek runs in localhost:5454, so it's not exposed outside of vibey-host
+- I want destek to run as a vibey server app, started with cron.
+- From the vibey server, send every log independently, retry up to 3 times one second apart (for startup) and give up silently. Keep on writing (for now) to stdout/stderr from the vibey server.
+- Clone directly the destek repo
+- Add the cron entry for starting it on project.wake, but idempotently, assuming there might be (or not) a cron entry
+- Tag as vibey host
+
+Some moments, I feel that all my computing is converging towards vibey. At some other moments, I feel that getting this thing off the ground to do real work is a goddamn tour de force. This is the current oscillation.
+
+https://www.youtube.com/watch?v=Lp1PXQjjbow&t=4397s
+Lotus 123: 1) integration of spreadsheet, graph & db; 2) 10x performance. Points taken.
+
+Phones are a sort of digital aleph: you can have almost anything digital running there. Vibey aims for that same accessibility vibe.
+
 ## 2026-12-09
 
 https://paulgraham.com/sun.html

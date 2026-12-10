@@ -100,6 +100,11 @@ if (mode === 'server') {
          return 'owner:' + userId;
       }));
 
+      var publicGrants = dale.fil (await redis ('smembers', 'accessTo:PUBLIC'), undefined, function (grant) {
+         if (resources.includes ('project:' + grant.split (':') [1])) return grant;
+      });
+      if (publicGrants.length) await redis ('srem', 'accessTo:PUBLIC', ... publicGrants);
+
       await redis ('del', ... [
          ... dale.go (emails, (email) => [email, 'rateLimit:login:' + email.replace ('email:', '')]).flat (),
          ... dale.go (userIds, (userId) => ['user:' + userId, 'owner:' + userId, 'accessTo:' + userId]).flat (),
@@ -330,7 +335,7 @@ if (mode === 'server') {
          };
 
          var authSettings = [
-            dale.go ([{}, {vi: true}, {vi: false}, {}], function (settings, index) {
+            dale.go ([{}, {vi: true}, {vi: false}, {theme: 'dark'}, {theme: 'light', vi: true}, {}], function (settings, index) {
                return [
                   ['Set settings #' + index, 'put', '/auth/user', {settings}, 200, assertBody ({settings})],
                   ['Read settings #' + index, 'get', '/auth/user', 200, function (s, rq, rs) {
@@ -356,6 +361,10 @@ if (mode === 'server') {
                {settings: {vi: []}},
                {settings: {vi: {}}},
                {settings: {pinned: []}},
+               {settings: {theme: 'blue'}},
+               {settings: {theme: 'Dark'}},
+               {settings: {theme: null}},
+               {settings: {theme: true}},
             ], function (body, index) {
                return ['Reject invalid settings #' + index, 'put', '/auth/user', body, 400];
             }),
@@ -1546,6 +1555,7 @@ if (mode === 'server') {
                ]};
             }, 200, assertBody ({})],
             ['Read back multipart-written file', 'get', '/f/' + encodeURIComponent ('doc/binary.txt'), 200, assertBody ('hello multipart')],
+            ['Get folder', 'get', '/f/doc', 404],
             ['Write binary file with multipart', 'post', '/project/write', function (s) {
                // Hitit requires a file path to send arbitrary binary bytes unchanged.
                s.uploadDir = fs.mkdtempSync (path.join (os.tmpdir (), 'vibey-upload-'));
@@ -1730,7 +1740,6 @@ if (mode === 'server') {
             dale.go ([
                ['start past the end', 'clip.mp4', 'bytes=10-', 'bytes */10'],
                ['empty suffix', 'clip.mp4', 'bytes=-0', 'bytes */10'],
-               ['empty video', 'empty.mp4', 'bytes=0-', 'bytes */0'],
             ], function (test) {
                return {
                   tag: 'Reject video range: ' + test [0],
@@ -1747,6 +1756,12 @@ if (mode === 'server') {
             ['Read empty video', 'get', '/f/empty.mp4', 200, function (s, rq, rs) {
                return assert (['content-length', rs.headers ['content-length'], '0', teishi.test.equal]);
             }],
+            {tag: 'Range on empty file reads it in full', method: 'get', host: projectHost, path: '/f/empty.mp4', headers: {range: 'bytes=0-11999'}, code: 200, apres: function (s, rq, rs) {
+               return assert ([
+                  ['content-length', rs.headers ['content-length'], '0', teishi.test.equal],
+                  ['content-range', rs.headers ['content-range'], undefined, teishi.test.equal],
+               ]);
+            }},
             ['Read missing video', 'get', '/f/missing.mp4', 404],
             ['Write large video', 'post', '/project/run', {command: 'head -c 50000000 /dev/zero > big.mp4', read: true}, 200],
             ['Download large video in full', 'get', '/', 200, function (s, rq, rs, next) {
@@ -2812,11 +2827,11 @@ if (mode === 'server') {
                   }],
                ];
             }),
-            listProjects ('A sees own public projects unflagged', function (s, rq, rs) {
+            listProjects ('A sees own listed public project flagged', function (s, rq, rs) {
                var full = dale.stopNot (rs.body, undefined, function (p) {if (p.id === s.publicFullId) return p});
                var partial = dale.stopNot (rs.body, undefined, function (p) {if (p.id === s.publicPartialId) return p});
                return assert ([
-                  ['full public', full.public, undefined, teishi.test.equal],
+                  ['full public', full.public, true, teishi.test.equal],
                   ['partial public', partial.public, undefined, teishi.test.equal],
                ]);
             }),

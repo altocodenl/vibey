@@ -4,6 +4,7 @@ backup enable 0
 cloud 0
 cookie expires 604800
        name vibey
+destek http://localhost:5454
 email enable 0
       from address info@altocode.nl
            name "A friend from Vibey"

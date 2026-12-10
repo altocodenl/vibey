@@ -15,6 +15,14 @@ RUN npm install -g @openai/codex@0.174.0 @anthropic-ai/claude-code@2.1.337
 
 RUN adduser -D -h /home/vibey vibey
 
+ADD https://api.github.com/repos/altocodenl/destek/git/refs/heads/main /tmp/destek-main.json
+RUN git clone --depth 1 https://github.com/altocodenl/destek /destek \
+ && cd /destek \
+ && printf 'dataDir /app/data/destek\nport 5454\n' > config.4tx \
+ && npm install --production
+
+RUN ln -s /app/data/project /project
+
 WORKDIR /app
 
 COPY package.json ./
@@ -24,4 +32,4 @@ COPY agent.js server.js cell.js prompt.md client.js test.js Dockerfile.vibey-pro
 COPY icon ./icon
 COPY config.4tx secret.4tx* ./
 
-CMD ["sh", "-c", "rm -f /run/crond.reboot; crond; redis-server --daemonize yes --dir /app/data --appendonly yes && exec mon -p /tmp/mon.pid 'node server.js' --log /tmp/vibey.log"]
+CMD ["sh", "-c", "mkdir -p /app/data/project; rm -f /run/crond.reboot; crond; redis-server --daemonize yes --dir /app/data --appendonly yes && exec mon -p /tmp/mon.pid 'node server.js' --log /tmp/vibey.log"]

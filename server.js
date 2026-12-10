@@ -86,8 +86,16 @@ var clog = function () {
    else if (log.type === 'Response') color.push ('green');
    else if (log.type === 'Command request') color.push ('magenta');
    else if (log.type === 'Command response') color.push ('magenta', 'bold');
+   else if (log.type === 'Project request') color.push ('blue');
+   else if (log.type === 'Project response') color.push ('blue', 'bold');
 
    console.log (ansi (color, cell.JSToText (log)) + '\n\n');
+
+   if (CONFIG.destek) (function send (attempt) {
+      fetch (CONFIG.destek + '/log', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify ({... log, tags: ['vibey-host']}), signal: AbortSignal.timeout (5000)}).catch (function () {
+         if (attempt < 60) setTimeout (send, 1000, attempt + 1).unref ();
+      });
+   }) (0);
 }
 
 // Token users carry their secret in their id, so logs show 'token' instead.
@@ -102,7 +110,7 @@ var reply = function () {
       return args [k];
    });
 
-   if (rs.headersSent || rs.writableEnded || rs.destroyed || (rs.connection && rs.connection.writable === false)) {
+   if (rs.headersSent || rs.writableEnded || rs.destroyed || ! rs.connection || rs.connection.writable === false) {
       return clog ({priority: 'important', type: 'Interrupted response', rqId: rs.log.id, method: rs.request.method, path: rs.request.url, ip: rs.log.origin, userId: logUser (rs.request.user, 'anonymous')});
    }
 
@@ -846,11 +854,10 @@ project.media = async function (rq, rs, proj, path) {
    };
    // No validators: If-Range always falls back to the full representation.
    var range = ! rq.headers ['if-range'] && /^bytes=(\d*)-(\d*)$/.exec (rq.headers.range || '');
-   if (range && (range [1] || range [2])) {
+   if (range && size && (range [1] || range [2])) {
       var first = range [1] ? Number (range [1]) : undefined;
       var last = range [2] ? Number (range [2]) : undefined;
-      var invalid = ! size
-         || (first !== undefined && ! Number.isSafeInteger (first))
+      var invalid = (first !== undefined && ! Number.isSafeInteger (first))
          || (last !== undefined && ! Number.isSafeInteger (last));
       if (first === undefined) {
          start = Math.max (0, size - last);
@@ -971,6 +978,15 @@ project.wake = async function () {
       ['sadd',  'owner:' + adminId, 'project:vibey-host'],
    ]);
    await project.run ({id: 'vibey-host'}, '[ -d /project/.git ] || (git config --global init.defaultBranch main && git -C /project init && git -C /project config user.name vibey && git -C /project config user.email vibey@local)', {catch: true});
+   await project.run ({id: 'vibey-host'}, 'grep -qs "cd /destek" /project/vibey/cron.md || { mkdir -p /project/vibey && cat >> /project/vibey/cron.md; }', {catch: true, input: "\nstart kill -0 $(cat /tmp/destek.pid 2>/dev/null) 2>/dev/null || (cd /destek && mon -d -p /tmp/destek.pid --log /project/destek.log 'node server.js' < /dev/null > /dev/null 2>&1)\n"});
+   (async function () {
+      for (var i = 0; i < 60; i++) {
+         if (await fetch ('http://localhost:' + CONFIG.port + '/').then (function () {return true}, function () {return false})) break;
+         await new Promise (function (resolve) {setTimeout (resolve, 1000)});
+      }
+      var result = await project.cron ({id: 'vibey-host'}, true);
+      if (result.code) clog ({priority: 'important', type: 'Host cron sync error', error: result.error});
+   }) ();
    var engines = ['host'].concat (dale.go (await redis ('keys', 'engine:*'), function (key) {return key.slice ('engine:'.length)}));
    await dale.async (engines, async function (engine) {
       var remote = await project.remote ({engine});
@@ -990,7 +1006,7 @@ project.wake = async function () {
          }
          if (engine !== 'host') await run (... docker, 'network', 'create', '-o', 'com.docker.network.bridge.enable_icc=false', 'vibey-projects', {catch: true});
          var volumes = await run (... docker, 'volume', 'ls', '-q', '-f', 'name=vibey-project-', {catch: true});
-         if (volumes.code || ! volumes.stdout.trim ()) return;
+         if (volumes.code || ! (volumes.stdout || '').trim ()) return;
          await dale.async (volumes.stdout.trim ().split ('\n'), async function (id) {
             var start = await run (... docker, 'start', id, {catch: true});
             if (! start.code) return;
@@ -1086,11 +1102,11 @@ project.backup = async function (proj) {
 
    var [tracked, files, lastCommit] = await dale.async (dale.times (3), function (k) {
       if (k === 1) return project.run (proj, 'git -C /project ls-files -co --exclude-standard');
-      if (k === 2) return project.run (proj, "find /project -type f -printf '%T@ %p\\n'");
+      if (k === 2) return project.run (proj, "find -H /project -type f -printf '%T@ %p\\n'");
       if (k === 3) return project.run (proj, 'git -C /project log -1 --format=%ct');
    }, {concurrent: true});
 
-   tracked = dale.obj (tracked.stdout.split ('\n'), function (file) {
+   tracked = dale.obj ((tracked.stdout || '').split ('\n'), function (file) {
       if (file !== '') return [file, true];
    });
    files = dale.fil (files.stdout.split ('\n'), undefined, function (file) {
@@ -1120,6 +1136,23 @@ project.backup = async function (proj) {
    //    - anything extraneous in the bucket, outside of .git, goes away
    //    - inside of .git, anything extraneous that is older than 7 days
 }
+
+dale.go (project, function (fn, name) {
+   if (name === 'agentRun') return;
+   project [name] = async function (... args) {
+      var id = cicek.pseudorandom (), t = Date.now (), projectId = (args [name === 'media' ? 2 : 0] || {}).id;
+
+      clog ({type: 'Project request', id, fn: name, projectId});
+
+      try {var result = await fn (... args)}
+      catch (error) {var failed = error}
+
+      clog ({type: 'Project response', id, fn: name, projectId, ms: Date.now () - t, code: (failed || result || {}).code, error: failed ? true : undefined});
+
+      if (failed) throw failed;
+      return result;
+   };
+});
 
 // *** ROUTES ***
 
@@ -1527,7 +1560,7 @@ var routes = [
    ['get', '/cell.js', cicek.file],
    ['get', '/client.js', cicek.file],
    ['get', '/favicon.svg', function (rq, rs) {
-      reply (rs, 200, '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 16" width="18" height="16"><style>@media (prefers-color-scheme: dark) {path:first-of-type {fill: #fff}}</style>' + vibeyV ('#000') + '</svg>', {'content-type': 'image/svg+xml'});
+      reply (rs, 200, '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 16" width="18" height="16"><style>@media (prefers-color-scheme: dark) {path:first-of-type {fill: #fff}}</style><g transform="rotate(' + new Date ().getUTCMinutes () * 6 + ' 9 7)">' + vibeyV ('#000') + '</g></svg>', {'cache-control': 'no-store', 'content-type': 'image/svg+xml'});
    }],
    ['get', /^\/icon\/icon-(?:180|192|512)\.png$/, cicek.file],
    ['get', '/manifest.json', function (rq, rs) {
@@ -1655,7 +1688,8 @@ var routes = [
             ['settings', rq.body.settings, ['object', 'undefined'], 'oneOf'],
             ['username', rq.body.username, ['string', 'undefined'], 'oneOf'],
             function () {return rq.body.settings === undefined ? [] : [
-               ['keys of settings', dale.keys (rq.body.settings), ['vi'], 'eachOf', teishi.test.equal],
+               ['keys of settings', dale.keys (rq.body.settings), ['theme', 'vi'], 'eachOf', teishi.test.equal],
+               ['settings.theme', rq.body.settings.theme, ['dark', 'light', undefined], 'oneOf', teishi.test.equal],
                ['settings.vi', rq.body.settings.vi, ['boolean', 'undefined'], 'oneOf'],
             ]}
          ]}
@@ -2211,15 +2245,16 @@ var routes = [
                dale.go (scopes.sort (), function (scope) {
                   var parts = scope.split ('/');
                   var entry = parts [0] + (parts.length > 1 ? '/' : '');
-                  if (preview.length < 8 && ! inc (preview, entry)) preview.push (entry);
+                  if (! inc (preview, entry)) preview.push (entry);
                });
-               return {...proj, preview};
+               return {...proj, preview: preview.slice (0, 8), previewCount: preview.length};
             }
-            var result = await project.run (proj, 'ls -1Ap /project | grep -vx .git/ | head -8', {catch: true});
+            var result = await project.run (proj, 'ls -1Ap /project | grep -vx .git/', {catch: true});
             if (result.code) return proj;
-            return {...proj, preview: dale.fil (result.stdout.split ('\n'), undefined, function (name) {
+            var entries = dale.fil ((result.stdout || '').split ('\n'), undefined, function (name) {
                if (name) return name;
-            })};
+            });
+            return {...proj, preview: entries.slice (0, 8), previewCount: entries.length};
          }, {concurrent: 5});
       }
 
@@ -2239,7 +2274,7 @@ var routes = [
       var accessFile = await allowOp (userId, rq.projectId, 'read', 'vibey/access.md');
 
       var [result, sockets] = await Promise.all ([
-         project.run (rq.project, "find /project -ignore_readdir_race -path /project/.git -prune -o -type f -printf '%s %T@ %P\\0'", {catch: true}),
+         project.run (rq.project, "find -H /project -ignore_readdir_race -path /project/.git -prune -o -type f -printf '%s %T@ %P\\0'", {catch: true}),
          project.run (rq.project, 'cat /proc/net/tcp /proc/net/tcp6 2>/dev/null', {catch: true}),
       ]);
       if (result.code) return reply (rs, 500, {error: 'Could not list files'});
@@ -2334,7 +2369,7 @@ var routes = [
 
       var file = await project.read (rq.project, '/project/' + path, 'buffer');
       if (file.code) {
-         if (file.code === 1 && file.error && file.error.match ('No such file or directory')) return reply (rs, 404, fourohfour, 'html');
+         if (file.code === 1 && file.error && file.error.match (/No such file or directory|Is a directory/)) return reply (rs, 404, fourohfour, 'html');
          clog ({priority: 'important', type: 'Read file error', error: formatError (file)});
          return reply (rs, 500);
       }
@@ -3190,7 +3225,7 @@ var routes = [
                });
                var previous = previousHead && (previousHead.match (aiFlavor === 'openai' ? /^session (.+)$/m : /^id ([0-9a-f-]{36})$/m) || []) [1];
                var session = previous ? await project.run (rq.project, 'cat ' + (aiFlavor === 'openai' ? '/home/vibey/.vibey-codex-sessions/*/*/*/rollout-*-' : '/home/vibey/.vibey-sessions/*/') + Path.quote (previous + '.jsonl'), {catch: true}) : {code: 1};
-               var sent = session.code ? '' : dale.fil (session.stdout.trim ().split ('\n'), undefined, function (line) {
+               var sent = session.code ? '' : dale.fil ((session.stdout || '').trim ().split ('\n'), undefined, function (line) {
                   var entry = JSON.parse (line);
                   if (aiFlavor === 'anthropic' && entry.type === 'user' && ! entry.isMeta && typeof entry.message.content === 'string') return entry.message.content;
                   if (aiFlavor === 'openai' && entry.type === 'response_item' && entry.payload.type === 'message' && entry.payload.role === 'user') return dale.fil (entry.payload.content, undefined, function (content) {
