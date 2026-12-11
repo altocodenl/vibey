@@ -172,6 +172,17 @@ var poll = function () {
 };
 poll ();
 
+var favicon = function () {
+   fetch ('/favicon.svg').then (function (rs) {return rs.text ()}).then (function (svg) {
+      document.querySelector ('link[rel="icon"]').href = 'data:image/svg+xml,' + encodeURIComponent (svg);
+   }).catch (function () {});
+};
+
+setTimeout (function () {
+   favicon ();
+   setInterval (favicon, 60000);
+}, 60000 - Date.now () % 60000);
+
 window.onerror = async function (message, source, lineno, colno, error) {
    if (type (message) === 'string' && message.indexOf ('ResizeObserver') !== -1) return;
 
@@ -1644,7 +1655,7 @@ B.mrespond ([
                   inFlight = false;
                });
             });
-         }, 100);
+         }, 200);
          B.call (x, 'set', ['pending', index, 'requests', key], interval);
       });
       dale.go (B.get ('pending', index, 'requests') || {}, function (interval, key) {

@@ -1,5 +1,41 @@
 # Vibey development notes
 
+## 2026-12-11
+
+What would be the process to make destek into a client app? I could just wrap the entire client into the `load` function. Potentially, this could be done automatically, but let's start with the manual one first (that is, asking the agent).
+
+AI was in the end a higher level language, after all. We still use the source code, but for the most part, we just ask and it builds. It's unbelievable how quickly it happened.
+
+Of all the things I did yesterday, the two that stick out as favorites in my mind (and I find this funny and hard to believe) is the X on the top right of the pane to close it (so it's clear what's open and what's not), and the vibey VI favicon rotating like clock needles.
+
+The vibey window system is very simple, it has left, right and full. the search bar is always available at the top, and on top of it you have the breadcrumbs. I'm thinking now often of early GUIs and what you could do with windows, and thinking that perhaps most of it is unnecessary. I'm also thinking of shortcuts. But I'm feeling most that the way to do it is through search that's instant. You just always start with searching with a text hook in the search bar. It's almost like speaking a syllable. "cal", and you have the calendar. "inb" is the inbox. When AI, or a power user, is searching for something, it's almost always text search that, in a few characters, finds matches for what you're looking for.
+
+Tempted to do a quick calendar.
+
+Today's deploy (for destek & client apps) doesn't require a rebuild.
+
+Now that we have machines that cnan be smart for us, maybe we will have space to become wiser instead of smarter
+
+https://nickalexander.org/attention-really-is-all-you-need.html
+"One analysis of millions of hours of tracked computer use found that the average knowledge worker gets about two hours and forty-eight minutes of focused work out of an eight-hour day. The rest of the day is spent being reachable."
+
+vibey is a sort of digital aleph.
+
+DONE:
+- vibey logo should rotate every minute.
+
+TODO:
+- commit every tenth cron change
+- destek client as client app
+- redo shortcuts, including numbers
+- server apps: logs, run on the spot if it's a js with nohup and logs, if you have run permissions
+- notifications
+- thumbnails
+- client app that's small password manager, with client-side encryption.
+- PRIVATE key on access: reject any other access from anybody except the owner
+
+Put reps in vibey: do more and more in it.
+
 ## 2026-12-10
 
 Vibey will ship with destek! More precisely, vibey-host. So this can be a good test for deployments, and to already have those logs in a readable, searchable format.
@@ -18,7 +54,6 @@ To expect them to conform to a vibey format is too much. We can use softer, but 
 Just realized that the vibey host has two volumes attached, a data volume and a regular "project" volume. Must move this to one volume, vibey-host proper.
 
 Why does the list of tiles still look messy?
-
 
 DONE:
 - Rename client-side apps to "client" apps, distinguish them from "server" apps in the prompt.

@@ -93,7 +93,7 @@ var clog = function () {
 
    if (CONFIG.destek) (function send (attempt) {
       fetch (CONFIG.destek + '/log', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify ({... log, tags: ['vibey-host']}), signal: AbortSignal.timeout (5000)}).catch (function () {
-         if (attempt < 60) setTimeout (send, 1000, attempt + 1).unref ();
+         if (attempt < 12) setTimeout (send, 5000, attempt + 1).unref ();
       });
    }) (0);
 }
@@ -196,8 +196,9 @@ var run = async function (... args) {
    else                                 var command = args,               options = {};
 
    var id = cicek.pseudorandom (), t = Date.now (), output = {};
+   var shown = (command [0] === 'ssh' ? command.slice (command.indexOf ('docker') - 1) : command).join (' ');
 
-   clog ({type: 'Command request', id, command: command.join (' ')});
+   clog ({type: 'Command request', id, command: shown});
 
    return new Promise (function (resolve, reject) {
 
@@ -252,7 +253,7 @@ var run = async function (... args) {
             if (options [k] === undefined) output [k] = output [k].toString ('utf8');
          });
 
-         clog ({type: 'Command response', id, command: command.join (' '), ms: Date.now () - t, ... dale.obj (output, function (v, k) {
+         clog ({type: 'Command response', id, ms: Date.now () - t, ... dale.obj (output, function (v, k) {
             if (k === 'stdout' || options [k] === 'buffer') v = '[' + Buffer.byteLength (v) + ' bytes]';
             return [k, v];
          })});
@@ -978,7 +979,7 @@ project.wake = async function () {
       ['sadd',  'owner:' + adminId, 'project:vibey-host'],
    ]);
    await project.run ({id: 'vibey-host'}, '[ -d /project/.git ] || (git config --global init.defaultBranch main && git -C /project init && git -C /project config user.name vibey && git -C /project config user.email vibey@local)', {catch: true});
-   await project.run ({id: 'vibey-host'}, 'grep -qs "cd /destek" /project/vibey/cron.md || { mkdir -p /project/vibey && cat >> /project/vibey/cron.md; }', {catch: true, input: "\nstart kill -0 $(cat /tmp/destek.pid 2>/dev/null) 2>/dev/null || (cd /destek && mon -d -p /tmp/destek.pid --log /project/destek.log 'node server.js' < /dev/null > /dev/null 2>&1)\n"});
+   if (CONFIG.destek) await project.run ({id: 'vibey-host'}, 'f=/project/vibey/cron.md; l=$(cat); grep -qxF "$l" $f 2>/dev/null || { mkdir -p /project/vibey && { grep -v "cd /destek" $f 2>/dev/null; echo "$l"; } > $f.tmp && mv $f.tmp $f; }', {catch: true, input: "start kill -0 $(cat /tmp/destek.pid 2>/dev/null) 2>/dev/null || (cd /destek && mon -d -p /tmp/destek.pid --log /dev/null 'node server.js' < /dev/null > /dev/null 2>&1)\n"});
    (async function () {
       for (var i = 0; i < 60; i++) {
          if (await fetch ('http://localhost:' + CONFIG.port + '/').then (function () {return true}, function () {return false})) break;
@@ -1138,9 +1139,9 @@ project.backup = async function (proj) {
 }
 
 dale.go (project, function (fn, name) {
-   if (name === 'agentRun') return;
+   if (name !== 'run') return;
    project [name] = async function (... args) {
-      var id = cicek.pseudorandom (), t = Date.now (), projectId = (args [name === 'media' ? 2 : 0] || {}).id;
+      var id = cicek.pseudorandom (), t = Date.now (), projectId = (args [0] || {}).id;
 
       clog ({type: 'Project request', id, fn: name, projectId});
 
