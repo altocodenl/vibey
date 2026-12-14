@@ -439,7 +439,7 @@ File reads and message reads require read access to their path, which `PUBLIC` g
 - `beforeunload`: while `upload` is set or `fileEdits` has edits not yet saved, asks the browser to confirm leaving the page, on refresh, close or leaving the project.
 - `DOMContentLoaded`, `resize`: sets `mobile` to true when the screen is narrower than tachyons' `-ns` breakpoint (30em), and removes it otherwise. Skips the update when the value is unchanged. The 403 reset and `logout` preserve `mobile`.
 - `keydown`, `keyup`, `blur`: forwarded to `B.call` so responders can react to keyboard state (e.g. detecting the Command key).
-- `visibilitychange`: when the tab regains focus and a login link has been requested, polls `GET /auth/user` to check if the user logged in via the link. On success, opens `returnTo` if set; otherwise sets user state, navigates home and shows a welcome snackbar.
+- `visibilitychange`: when the tab regains focus and the user is logged in or a login link has been requested, reads `GET /auth/user`. For a logged-in user, sets `user.credentials`, so that credentials added in settings show up in the chat. When a login link has been requested and the user logged in via the link, opens `returnTo` if set; otherwise sets user state, navigates home and shows a welcome snackbar.
 - `window.onerror`: reports client errors to the server via `report error`. Ignores ResizeObserver errors.
 
 #### General

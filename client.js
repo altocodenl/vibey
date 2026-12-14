@@ -154,9 +154,10 @@ dale.go (['keydown', 'keyup', 'blur'], function (type) {
 });
 
 document.addEventListener ('visibilitychange', function () {
-   if (document.hidden || ! B.get ('user', 'loginLinkRequested')) return;
+   if (document.hidden || ! B.get ('user', 'loginLinkRequested') && ! B.get ('user', 'csrf')) return;
    B.call ('get', '/auth/user', function (x, error, rs) {
       if (error || ! rs.body.csrf) return;
+      if (! B.get ('user', 'loginLinkRequested')) return B.call (x, 'set', ['user', 'credentials'], rs.body.credentials);
       if (B.get ('returnTo')) return window.location.href = B.get ('returnTo');
       B.call (x, 'set', 'user', rs.body);
       B.call (x, 'navigate', 'home');
@@ -1398,6 +1399,7 @@ B.mrespond ([
             });
          }
          if (editor [index]) editor [index].on ('focus', function () {
+            editor [index].refresh ();
             B.call (x, 'mrem', ['files', 1 - index], 'focus');
             B.call (x, 'mset', ['files', index, 'focus'], true);
          });
@@ -1973,41 +1975,41 @@ var css = {
       dark: {
          vblack:          '#000000',
          vblue:           '#4a69bd',
-         vbrick:          '#ff7a75',
+         vbrick:          '#d98e86',
          vdeepnavy:       '#0f3015',
-         vgold:           '#ffc83d',
+         vgold:           '#e3c07a',
          vgray:           '#9aa4bf',
-         vgreen:          '#4ade80',
+         vgreen:          '#86c99a',
          vlightblue:      '#94b8ff',
          vlightgray:      '#eeeeee',
          vmidnight:       '#1a2e1a',
          vnavy:           '#163e21',
          vnearwhite:      '#f5f7ff',
-         vorange:         '#f59e4c',
-         vpurple:         '#d4a8ff',
+         vorange:         '#e0a878',
+         vpurple:         '#bba6dd',
          vred:            '#d33e43',
-         vsilver:         '#c8cdd8',
-         vturquoise:      '#3ee0c0',
+         vsilver:         '#b8bec9',
+         vturquoise:      '#7cc7b5',
          vwhite:          '#ffffff',
       },
       light: {
          vblack:          '#000000',
          vblue:           '#3b5bdb',
-         vbrick:          '#c94a45',
+         vbrick:          '#a95a55',
          vdeepnavy:       '#e8f2eb',
-         vgold:           '#b7791f',
+         vgold:           '#9c7a3c',
          vgray:           '#5f6b85',
-         vgreen:          '#15803d',
+         vgreen:          '#3f7d52',
          vlightblue:      '#2f5fd0',
          vlightgray:      '#1f2433',
          vmidnight:       '#eef8f1',
          vnavy:           '#dfebe2',
          vnearwhite:      '#141a2e',
-         vorange:         '#c2410c',
-         vpurple:         '#7c3aed',
+         vorange:         '#b0643a',
+         vpurple:         '#7a62b0',
          vred:            '#c62828',
-         vsilver:         '#64748b',
-         vturquoise:      '#0f8f7a',
+         vsilver:         '#6b7585',
+         vturquoise:      '#3f8577',
          vwhite:          '#ffffff',
       },
    },
@@ -2257,6 +2259,22 @@ views.main = function () {
             // *** CHAT ***
 
             ['.chat-recipient-options', {display: 'none'}],
+            ['.chat-draft', {
+               'border-top': '0 solid ' + css.colors.vborderblue,
+               height: 0,
+               overflow: 'hidden',
+               'padding-bottom': 0,
+               transition: 'all 0s 0.25s',
+            }],
+            ['.chat-draft:focus-within', {
+               'border-top-width': '0.1875rem',
+               height: '30%',
+               overflow: 'visible',
+               'padding-bottom': '0.5rem',
+               'transition-delay': '0s',
+            }],
+            ['.chat-draft:focus-within + .chat-draft-plus', {display: 'none'}],
+            ['.chat-draft-plus', {'border-top': '0.1875rem solid ' + css.colors.vborderblue}],
             ['.chat-draft-content:has(.chat-credentials-warning) > .chat-draft-editor', {visibility: 'hidden'}],
             ['.chat-recipient:focus-within .chat-recipient-options', {display: 'block'}],
             ['.chat-recipient-options button:focus, .chat-recipient-options button:only-child', {
@@ -3161,7 +3179,6 @@ views.list = function () {
       var card = function (file, index, small) {
          var preview = previews [file.name];
          var tileIcon = file.project ? (file.id === 'public' ? 'bi-globe' : 'bi-box') : file.folder ? 'bi-folder' : icon (file.name);
-         var spans = ! small && ! mobile && ! first && ! second;
          var rail = mobile && ! small ? 'calc(100vw * 2 / 13)' : (small ? 3.75 : 5) / (mobile ? 2 : 1) + 'rem';
          var host = projectId === 'vibey-host' && file.name === 'APP:5353';
          return ['div', {
@@ -3174,7 +3191,6 @@ views.list = function () {
                'animation-delay': Math.min (index, 24) * 0.04 + 's',
                border: (small ? '0.125rem' : '0.1875rem') + ' solid ' + css.colors [views.projectColor (file.name, true)],
                'border-left-width': small ? '0.375rem' : '0.5rem',
-               'grid-column': spans && (/\.chat\.md$/.test (file.name) || file.folder || file.project) ? 'span 2' : undefined,
                height: file.entry ? undefined : mobile && ! small ? 'calc((100vw - 2rem) * 8 / 21)' : (small ? 5 : 11) / (mobile ? 2 : 1) + 'rem',
                'padding-right': rail,
             }),
@@ -3356,6 +3372,9 @@ views.list = function () {
                               folder: '',
                               search: '',
                            }),
+                           style: style ({
+                              'border-bottom': '0.125rem solid ' + css.colors [views.projectColor (project, true)],
+                           }),
                            title: project || '',
                         }, [pseudo === 'public' ? ['i', {class: 'bi bi-globe mr1'}] : '', project || '']],
                      ]],
@@ -3373,6 +3392,9 @@ views.list = function () {
                               onclick: B.ev ('go', 'list', {
                                  folder: folder.slice (0, index + 1).join ('/'),
                                  search: '',
+                              }),
+                              style: style ({
+                                 'border-bottom': '0.125rem solid ' + css.colors [views.projectColor (folder.slice (0, index + 1).join ('/'), true)],
                               }),
                               title: part,
                            }, [['i', {class: 'bi bi-folder mr1'}], part]],
@@ -3979,7 +4001,7 @@ views.filePane = function (project, index, extras) {
             }],
          ]] : (isMd && mode === 'view') ?
             ['div', {
-               class: 'flex-auto lh-copy overflow-auto ph3 pv2 vgray',
+               class: 'flex-auto lh-copy overflow-auto ph3 pv2 vnearwhite',
                opaque: true,
             }, ['LITERAL', localPaths (marked.parse (content [index] || '', {breaks: true}), file.name.split ('/').slice (0, -1).join ('/'))]]
             : ['div', {
@@ -4422,7 +4444,7 @@ views.chat = function (read, name, index) {
                   var tokensOut = head.match (/^tokens-out (\d+)$/m);
                   if (tokensIn && tokensCache && tokensOut) {
                      var total = Number (tokensIn [1]) + Number (tokensCache [1]) + Number (tokensOut [1]);
-                     if (model.window) usageLabel = (total / model.window * 100).toFixed (1) + '% full';
+                     if (model.window) usageLabel = '- ' + (total / model.window * 100).toFixed (1) + '%';
                      if (/^credential apiKey$/m.test (head)) {
                         var cost = (
                            Number (tokensIn [1]) * model.priceIn
@@ -4523,12 +4545,6 @@ views.chat = function (read, name, index) {
                         title: 'Go to message ' + messageIndexes [replyTo [1].toLowerCase ()],
                         type: 'button',
                      }, senderLabel (parentFrom)]] : fromLabel],
-                     tokenLabel ? ['span', {class: 'br2 dib ph2 pv1 vlightblue'}, tokenLabel] : '',
-                     usageLabel ? ['span', {class: 'br2 dib ph2 pv1 vlightblue'}, usageLabel] : '',
-                     costLabel ? ['span', {
-                        class: 'br2 dib ph2 pv1 vgreen',
-                        title: 'Estimated API cost in USD, using configured model prices.',
-                     }, costLabel] : '',
                   ]],
                   ['pre', {
                      class: 'code f6 flex flex-column fw7 justify-between lh-solid ma0 pl3',
@@ -4599,13 +4615,26 @@ views.chat = function (read, name, index) {
                      }),
                   ]] : '',
                   ['div', {
-                     class: 'br2 code dib f6 fw7 lh-solid ph2 pv1 vnearwhite',
+                     class: 'code f6 flex fw7 items-center justify-between lh-solid vnearwhite',
                      style: style ({
-                        'grid-column': mobile ? '3' : '2',
-                        'grid-row': '3',
-                        'justify-self': 'end',
+                        gap: '0.5rem',
+                        'grid-column': '2 / -1',
+                        'grid-row': messageReplies [messageId.toLowerCase ()] ? '4' : '3',
                      }),
-                  }, timeLabel],
+                  }, [
+                     ['div', {
+                        class: 'f7 flex items-center nowrap',
+                        style: style ({gap: '0.5rem'}),
+                     }, [
+                        tokenLabel ? ['span', {class: 'br2 dib pv1 vlightblue'}, tokenLabel] : '',
+                        usageLabel ? ['span', {class: 'br2 dib pv1 vlightblue'}, usageLabel] : '',
+                        costLabel ? ['span', {
+                           class: 'br2 dib pv1 vgreen',
+                           title: 'Estimated API cost in USD, using configured model prices.',
+                        }, costLabel] : '',
+                     ]],
+                     ['span', {class: 'br2 dib ph2 pv1'}, timeLabel],
+                  ]],
                ]];
             });
             return ['div', {
@@ -4620,7 +4649,7 @@ views.chat = function (read, name, index) {
                   style: style ({'min-height': 0}),
                }, [
                   ['div', {
-                     class: 'flex-auto messages overflow-y-auto ' + (mobile ? 'pa1' : 'pa3'),
+                     class: 'flex-auto messages overflow-y-auto',
                      id: 'messages-' + (index + 1),
                      style: style ({
                         'container-type': 'size',
@@ -4686,11 +4715,7 @@ views.chat = function (read, name, index) {
          // Draft
          // Hide the draft without a session or write access.
          read ? '' : ['div', {
-            class: 'bg-vdeepnavy flex flex-column flex-shrink-0 pb2 ph2 relative',
-            style: style ({
-               'border-top': '0.1875rem solid ' + css.colors.vborderblue,
-               height: '30%',
-            }),
+            class: 'bg-vdeepnavy chat-draft flex flex-column flex-shrink-0 ph2 relative',
          }, [
             B.view ([['messages', index], ['user', 'credentials']], function (message, credentials) {
                message = message || {};
@@ -4802,6 +4827,21 @@ views.chat = function (read, name, index) {
                   ] : []];
                }),
             ]],
+         ]],
+         read ? '' : ['div', {
+            class: 'bg-vdeepnavy chat-draft-plus flex flex-shrink-0 pa2',
+            style: style ({'margin-right': B.get ('mobile') ? '4rem' : '5.5rem'}),
+         }, [
+            ['button', {
+               'aria-label': 'Write message',
+               class: 'bg-vgreen black bn flex items-center justify-center pointer relative w-100',
+               onclick: 'if (editor [' + index + ']) editor [' + index + '].focus ();',
+               style: style ({
+                  'border-radius': '0.75rem',
+                  height: '3rem',
+               }),
+               type: 'button',
+            }, [views.tooltip ('M'), ['i', {class: 'bi bi-plus-lg f4'}]]],
          ]],
    ]];
 }

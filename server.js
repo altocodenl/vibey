@@ -104,18 +104,7 @@ var logUser = function (user, fallback) {
    return user.token ? 'token' : user.id;
 }
 
-var reply = function () {
-   var args = arguments;
-   var [rs, code, body, headers, contentType] = dale.go (dale.times (5, arguments [0].writable === undefined ? 1 : 0), function (k) {
-      return args [k];
-   });
-
-   if (rs.headersSent || rs.writableEnded || rs.destroyed || ! rs.connection || rs.connection.writable === false) {
-      return clog ({priority: 'important', type: 'Interrupted response', rqId: rs.log.id, method: rs.request.method, path: rs.request.url, ip: rs.log.origin, userId: logUser (rs.request.user, 'anonymous')});
-   }
-
-   return cicek.reply (rs, code, body, headers, contentType);
-}
+var reply = cicek.reply;
 
 var validEmail = /^(?=[A-Z0-9][A-Z0-9@._%+-]{5,253}$)[A-Z0-9._%+-]{1,64}@(?:(?=[A-Z0-9-]{1,63}\.)[A-Z0-9]+(?:-[A-Z0-9]+)*\.){1,8}[A-Z]{2,63}$/i;
 
@@ -1397,7 +1386,7 @@ var routes = [
             var [verb, projectId] = grant.split (':');
             return projectId === rq.projectId && (verb === 'read' || verb === 'write');
          })) return reply (rs, 302, '', {
-            location: new URL (CONFIG.baseURL).protocol + '//' + rq.projectRedirect + '.' + new URL (CONFIG.baseURL).host + encodeURI (rq.rawurl || rq.url)
+            location: new URL (CONFIG.baseURL).protocol + '//' + rq.projectRedirect + '.' + new URL (CONFIG.baseURL).host + rq.rawurl
          });
       }
 
@@ -1484,7 +1473,7 @@ var routes = [
             var base  = new URL (CONFIG.baseURL);
             var state = crypto.randomBytes (32).toString ('hex');
             return reply (rs, 302, '', {
-               location: CONFIG.baseURL + '/auth/project/' + rq.subdomain + '?returnUrl=' + encodeURIComponent (base.protocol + '//' + rq.headers.host + encodeURI (rq.rawurl || rq.url)) + '&state=' + state,
+               location: CONFIG.baseURL + '/auth/project/' + rq.subdomain + '?returnUrl=' + encodeURIComponent (base.protocol + '//' + rq.headers.host + rq.rawurl) + '&state=' + state,
                'set-cookie': cicek.cookie.write (cookie ('project-state'), state, {
                   expires: new Date (Date.now () + 10 * 60 * 1000),
                   httponly: true,
@@ -1555,7 +1544,6 @@ var routes = [
    ])],
 
    ['get', '/assets/*', function (rq, rs) {
-      if (/\.\./.test (rq.url)) return reply (rs, 400, 'No dots (..) allowed');
       cicek.file (rq, rs, rq.url.replace (/^\/assets\//, ''), ['node_modules']);
    }],
    ['get', '/cell.js', cicek.file],
@@ -2250,7 +2238,7 @@ var routes = [
                });
                return {...proj, preview: preview.slice (0, 8), previewCount: preview.length};
             }
-            var result = await project.run (proj, 'ls -1Ap /project | grep -vx .git/', {catch: true});
+            var result = await project.run (proj, "find -H /project -mindepth 1 -maxdepth 1 ! -name .git -exec sh -c 'find \"$1\" -type f -print -quit | grep -q .' _ {} \\; \\( -type d -printf '%P/\\n' -o -printf '%P\\n' \\) | sort", {catch: true});
             if (result.code) return proj;
             var entries = dale.fil ((result.stdout || '').split ('\n'), undefined, function (name) {
                if (name) return name;
@@ -2363,7 +2351,7 @@ var routes = [
       }
 
       if (rq.projectRedirect) return reply (rs, 302, '', {
-         location: new URL (CONFIG.baseURL).protocol + '//' + rq.projectRedirect + '.' + new URL (CONFIG.baseURL).host + encodeURI (rq.rawurl || rq.url)
+         location: new URL (CONFIG.baseURL).protocol + '//' + rq.projectRedirect + '.' + new URL (CONFIG.baseURL).host + rq.rawurl
       });
 
       if (rq.headers.range || /\.(m4a|mov|mp3|mp4|ogg|wav|webm)$/i.test (path)) return project.media (rq, rs, rq.project, '/project/' + path);
@@ -2417,22 +2405,14 @@ var routes = [
          'x-content-type-options': 'nosniff',
       };
       if (inc (['text/html', 'image/svg+xml'], headers ['content-type'])) headers ['content-security-policy'] = 'sandbox allow-downloads allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-scripts';
-      var cached = cicek.cache (rq.method, buffer, rq.headers, headers, 200);
-      if (! cached) headers ['content-length'] = buffer.length;
-
-      rs.log.code = cached ? 304 : 200;
-      rs.log.responseBody = cached ? 0 : buffer.length;
-      rs.log.responseHeaders = headers;
-      rs.writeHead (rs.log.code, headers);
-      rs.end (cached ? undefined : buffer);
-      return cicek.apres (rs);
+      reply (rs, 200, buffer, headers);
    }],
 
    ['all', /^\/p\/(\d+)(\/.*)$/, async function (rq, rs) {
-      var port = rq.data.params [0], url = rq.rawurl || rq.data.params [1];
+      var port = rq.data.params [0], url = rq.rawurl;
 
       if (rq.projectRedirect && (port + '--' + rq.projectRedirect).length <= 63) return reply (rs, 302, '', {
-         location: new URL (CONFIG.baseURL).protocol + '//' + port + '--' + rq.projectRedirect + '.' + new URL (CONFIG.baseURL).host + encodeURI (url)
+         location: new URL (CONFIG.baseURL).protocol + '//' + port + '--' + rq.projectRedirect + '.' + new URL (CONFIG.baseURL).host + url
       });
 
       if (! await allowOp (rq.user ? rq.user.id : 'PUBLIC', rq.projectId, rq.method === 'get' ? 'read' : 'write', 'APP:' + port)) {
@@ -2441,7 +2421,7 @@ var routes = [
          var base  = new URL (CONFIG.baseURL);
          var state = crypto.randomBytes (32).toString ('hex');
          return reply (rs, 302, '', {
-            location: CONFIG.baseURL + '/auth/project/' + rq.subdomain + '?returnUrl=' + encodeURIComponent (base.protocol + '//' + rq.headers.host + encodeURI (url)) + '&state=' + state,
+            location: CONFIG.baseURL + '/auth/project/' + rq.subdomain + '?returnUrl=' + encodeURIComponent (base.protocol + '//' + rq.headers.host + url) + '&state=' + state,
             'set-cookie': cicek.cookie.write (cookie ('project-state'), state, {
                expires: new Date (Date.now () + 10 * 60 * 1000),
                httponly: true,
@@ -2480,7 +2460,7 @@ var routes = [
          '-H ' + Path.quote ('x-forwarded-proto: ' + new URL (CONFIG.baseURL).protocol.slice (0, -1)),
          '-H expect:',
          body.length ? '--data-binary @-' : '',
-         Path.quote ('http://127.0.0.1:' + port + encodeURI (url)),
+         Path.quote ('http://127.0.0.1:' + port + url),
       ], {
          catch: true,
          input: body.length ? body : undefined,
@@ -3787,6 +3767,7 @@ dale.go (['SIGTERM', 'SIGINT', 'SIGHUP', 'SIGQUIT', 'SIGUSR1', 'SIGUSR2', 'SIGPI
       clog ({type: 'Signal received', priority: 'important', signal: signal});
       if (inc (['SIGTERM', 'SIGINT'], signal)) {
          exiting = true;
+         if (cicek.isMaster) cicek.close (server);
          if (cicek.isMaster && new URL (CONFIG.baseURL).hostname === 'localhost') project.cleanup ();
       }
    });
@@ -3795,7 +3776,6 @@ dale.go (['SIGTERM', 'SIGINT', 'SIGHUP', 'SIGQUIT', 'SIGUSR1', 'SIGUSR2', 'SIGPI
 if (cicek.isMaster) project.wake ();
 
 cicek.cluster (undefined, function (worker, code, signal) {
-   if (exiting) return;
    cluster.fork ().on ('message', function (message) {
       cicek.log (JSON.parse (message), true);
    });
@@ -3817,7 +3797,7 @@ process.on ('unhandledRejection', function (error) {
 
 cicek.log = function (log) {
    if (log [0] === 'error') {
-      if (exiting && inc (['worker died', 'worker error'], log [1])) return;
+      if (exiting && log [1] === 'worker error') return;
       return clog ({priority: 'critical', type: log [1], error: log.slice (2)});
    }
    if (log [0] === 'start') return clog ({priority: 'important', type: 'Server start', port: log [3]});

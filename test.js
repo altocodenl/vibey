@@ -1615,6 +1615,17 @@ if (mode === 'server') {
                var last = dale.stopNot (rs.body, undefined, function (p) {if (p.id === s.projectId) return p.last});
                return assert (['last', last, s.projectLast, teishi.test.equal]);
             }),
+            ['Create folder without files', 'post', '/project/run', {command: 'mkdir -p .empty/inner'}, 200],
+            listProjects ('Preview skips folder without files', function (s, rq, rs) {
+               var preview = dale.stopNot (rs.body, undefined, function (p) {if (p.id === s.projectId) return p.preview});
+               return assert ([
+                  ['preview', preview, 'array'],
+                  ['preview has main.md', inc (preview, 'main.md'), true, teishi.test.equal],
+                  ['preview has doc/', inc (preview, 'doc/'), true, teishi.test.equal],
+                  ['preview skips .empty/', inc (preview, '.empty/'), false, teishi.test.equal],
+               ]);
+            }),
+            ['Remove folder without files', 'post', '/project/run', {command: 'rm -r .empty'}, 200],
             ['Run a command with change and output', 'post', '/project/run', function (s) {return {command: 'echo foo > doc/another.md && cat doc/another.md'}}, 200, assertBody ({stdout: 'foo\n'})],
             waitForCommits ('List commits after command with change and output', 9, "Run 'echo foo > doc/another.md && cat doc/another.md'"),
             ['Stop project container', 'get', '/', 200, function (s, rq, rs, next) {
@@ -1840,6 +1851,17 @@ if (mode === 'server') {
                      ['host', body.host, /^3000--/, teishi.test.match],
                      ['proto', body.proto, new URL (CONFIG.baseURL).protocol.slice (0, -1), teishi.test.equal],
                   ]);
+               },
+            },
+            {
+               tag: 'Proxy encoded path to app unchanged',
+               method: 'get',
+               host: appHost,
+               path: '/a%20b%3Fc%23d?x=%26',
+               code: 201,
+               apres: function (s, rq, rs) {
+                  var body = type (rs.body) === 'string' ? JSON.parse (rs.body) : rs.body;
+                  return assert (['url', body.url, '/a%20b%3Fc%23d?x=%26', teishi.test.equal]);
                },
             },
             {

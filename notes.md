@@ -1,5 +1,38 @@
 # Vibey development notes
 
+## 2026-12-14
+
+DONE:
+- View mode looks weak, make text look stronger.
+- Remove paddings between the chat bubble and the containing box, so there's more text.
+- Refresh list of AI providers when coming back after setting ai in settings, so that To is updated.
+- Make the token counts be on a smaller font so they fit on one line in mobile, also put them on the bottom left.
+- Refresh when coming back after setting ai in settings, so that To list of options is updated.
+- Underline breadcrumb items with their "vibey color"
+- On the chat, autoshrink message box to a plus with the M tooltip.
+- List files in the preview of projects in the same way that we list them inside of them
+- Single width for projects, folders and chats.
+- More understated colors.
+
+TODO:
+- too many buttons, also view/edit
+- don't show public projects in local, it makes no sense
+- Solve why admin doesn't see vibey-host in local on first boot.
+- move to info@example.com
+- commit every tenth cron change
+- fix pNN queries in vibey (double decoding of query?)
+- destek client as client app
+- redo shortcuts, including numbers
+- server apps: logs, run on the spot if it's a js with nohup and logs, if you have run permissions
+- notifications
+- thumbnails
+- client app that's small password manager, with client-side encryption.
+- PRIVATE key on access: reject any other access from anybody except the owner
+
+Accessibility as enabling positive outcomes, security as preventing negative outcomes, performance as effort required (time is part of effort: energy = time * effort ^ 2).
+
+Why do I care about backwards compatibility? It's about being able to solve your problem now, or in the past, without depending on fickle external development circumstances changing.
+
 ## 2026-12-11
 
 What would be the process to make destek into a client app? I could just wrap the entire client into the `load` function. Potentially, this could be done automatically, but let's start with the manual one first (that is, asking the agent).
@@ -26,6 +59,7 @@ DONE:
 
 TODO:
 - commit every tenth cron change
+- fix pNN queries in vibey (double decoding of query?)
 - destek client as client app
 - redo shortcuts, including numbers
 - server apps: logs, run on the spot if it's a js with nohup and logs, if you have run permissions
