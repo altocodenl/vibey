@@ -1,5 +1,37 @@
 # Vibey development notes
 
+## 2026-12-15
+
+Feeling in the singular.
+
+DONE:
+- Destek:
+  - Tail mode: the query re-runs every second.
+  - Raw hidden unless you ask for it.
+  - Total count fetched in the background, plus response size.
+  - `@sort:field` / `@sortr:field`: order by a field's value across days.
+  - `@group:a,b`: split a graph by combinations of fields.
+  - Nicer graphs: stacked bars, smooth lines, a shared hover tooltip, a values table underneath.
+  - Local mode
+- Allow to open breadcrumbs in new tab.
+
+TODO:
+- too many buttons, also view/edit, resort
+- don't show public projects in local, it makes no sense
+- Solve why admin doesn't see vibey-host in local on first boot.
+- move to info@example.com
+- commit every tenth cron change
+- fix pNN queries in vibey (double decoding of query?)
+- destek client as client app
+- redo shortcuts, including numbers
+- server apps: logs, run on the spot if it's a js with nohup and logs, if you have run permissions
+- notifications
+- thumbnails
+- client app that's small password manager, with client-side encryption.
+- PRIVATE key on access: reject any other access from anybody except the owner
+- Public project showing twice for invited user?
+- Have the + even in full mode, also in the grid.
+
 ## 2026-12-14
 
 DONE:

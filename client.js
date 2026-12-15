@@ -219,11 +219,11 @@ B.mrespond ([
 
    // *** NAVIGATION ***
 
-   ['navigate', '*', function (x) {
+   ['navigate', '*', function (x, tab) {
       if (x.path [0] === 'home') {
          var username = B.get ('user', 'username');
          var home = B.get ('user', 'anonymous') ? 'public' : username && /^[a-z0-9][a-z0-9\-]{0,54}[a-z0-9]$/.test (username) ? username : B.get ('user', 'id');
-         return window.location.href = window.location.protocol + '//' + home + '.' + baseHost + '/#/f';
+         return window.open (window.location.protocol + '//' + home + '.' + baseHost + '/#/f', tab ? '_blank' : '_self');
       }
       if (inc (['login', 'settings'], x.path [0]) && window.location.host !== baseHost) return window.location.href = window.location.protocol + '//' + baseHost + '/#/' + x.path [0];
       var match = x.path [0].match (/^files\/([^/]+)(?:\/(.*))?$/);
@@ -244,11 +244,12 @@ B.mrespond ([
       B.call (x, 'navigate', 'home');
    }],
 
-   ['go', 'list', function (x, changes, replace) {
+   ['go', 'list', function (x, changes, replace, tab) {
       var next = {folder: B.get ('search', 'list', 'folder'), search: B.get ('search', 'list', 'query'), 0: B.get ('files', 0), 1: B.get ('files', 1), ... changes};
       var hash = '#/f' + (next.folder ? '/' + filePath (next.folder) : '') + (next.search ? '/#s/' + encodeURIComponent (next.search) : '') + dale.go ([0, 1], function (index) {
          if (next [index] && next [index].name) return '/#' + (index ? 'r' : 'l') + (next [index].full ? 'f' : 'p') + '/' + filePath (next [index].name);
       }).join ('');
+      if (tab) return window.open (hash, '_blank');
       if (replace) history.replaceState (null, '', hash);
       if (replace || window.location.hash === hash) return B.call (x, 'read', 'hash');
       window.location.hash = hash;
@@ -3344,13 +3345,13 @@ views.list = function () {
                      B.get ('user', 'anonymous') ? (pseudo === 'public' ? '' : [
                         ['span', {
                            class: 'dim flex-shrink-0 pointer',
-                           onclick: B.ev ('navigate', 'home'),
+                           onclick: B.ev ('navigate', 'home', {raw: 'event.metaKey || event.ctrlKey'}),
                            title: 'Public projects',
                         }, [['i', {class: 'bi bi-globe mr1'}], 'public']],
                         ['i', {class: 'bi bi-chevron-right f6 flex-shrink-0 vmidblue'}],
                      ]) : ['div', {
                         class: 'dim flex flex-shrink-0 items-end pointer',
-                        onclick: B.ev ('navigate', 'home'),
+                        onclick: B.ev ('navigate', 'home', {raw: 'event.metaKey || event.ctrlKey'}),
                         title: 'Home',
                      }, [
                         ['i', {class: 'bi bi-house-fill f3 lh-solid'}],
@@ -3371,7 +3372,7 @@ views.list = function () {
                               1: undefined,
                               folder: '',
                               search: '',
-                           }),
+                           }, false, {raw: 'event.metaKey || event.ctrlKey'}),
                            style: style ({
                               'border-bottom': '0.125rem solid ' + css.colors [views.projectColor (project, true)],
                            }),
@@ -3392,7 +3393,7 @@ views.list = function () {
                               onclick: B.ev ('go', 'list', {
                                  folder: folder.slice (0, index + 1).join ('/'),
                                  search: '',
-                              }),
+                              }, false, {raw: 'event.metaKey || event.ctrlKey'}),
                               style: style ({
                                  'border-bottom': '0.125rem solid ' + css.colors [views.projectColor (folder.slice (0, index + 1).join ('/'), true)],
                               }),
