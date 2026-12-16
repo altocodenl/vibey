@@ -275,7 +275,7 @@ if (mode === 'server') {
             }},
             {tag: 'Public pseudo project rejects project routes', method: 'post', host: 'public.' + new URL (CONFIG.baseURL).hostname, path: '/project/run', body: {command: 'true'}, code: 403},
             {tag: 'App path on subdomain without port', method: 'get', host: 'anything.' + new URL (CONFIG.baseURL).hostname, path: '/p/3000/', code: 404},
-            ['Reject dots in asset path', 'get', '/assets/normalize.css/../normalize.css/normalize.css', 400],
+            ['Reject asset path outside node_modules', 'get', '/assets/..%2fserver.js', 400],
             ['Missing asset', 'get', '/assets/nothing.css', 404],
          ];
 

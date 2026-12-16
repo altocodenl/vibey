@@ -2,7 +2,7 @@
 
 var B = window.B;
 
-var folderPreviewLimit = 8;
+var folderPreviewLimit = 8, pageSize = 20;
 
 B.prod = true;
 B.internal.timeout = 500;
@@ -125,6 +125,30 @@ var vimClipboard = function () {
    document.addEventListener ('copy', function () {
       setTimeout (function () {load (String (window.getSelection ()))});
    });
+}
+
+// *** EDITOR ***
+
+var turndown = new TurndownService ({
+   br: '',
+   bulletListMarker: '-',
+   codeBlockStyle: 'fenced',
+   emDelimiter: '*',
+   headingStyle: 'atx',
+});
+turndown.use (turndownPluginGfm.gfm);
+
+var toMarkdown = function (element) {
+   var clone = element.cloneNode (true);
+   clone.querySelectorAll ('[data-generated]').forEach (function (node) {node.remove ()});
+   clone.querySelectorAll ('[data-path]').forEach (function (node) {node.setAttribute (node.tagName === 'A' ? 'href' : 'src', node.getAttribute ('data-path'))});
+   return turndown.turndown (clone) + '\n';
+}
+
+var format = function (command, value) {
+   if (command === 'formatBlock' && document.queryCommandValue ('formatBlock') === value) value = 'p';
+   if (command === 'createLink' && ! (value = prompt ('Link URL'))) return;
+   document.execCommand (command, false, value);
 }
 
 // *** NATIVE RESPONDERS ***
@@ -412,10 +436,8 @@ B.mrespond ([
       if (B.get ('user', 'admin')) shortcut ('L', ev, x, 'test', 'all');
 
       if (B.get ('view') === 'settings') {
-         shortcut ('9', ev, x, 'go', 'back');
          shortcut ('b', ev, x, 'go', 'back');
       }
-      else if (! B.get ('user', 'anonymous')) shortcut ('9', ev, x, 'navigate', 'settings');
    }],
 
    [/^(keyup|blur)$/, '*', function (x, ev) {
@@ -652,7 +674,15 @@ B.mrespond ([
          }
       }
 
-      if (ev.metaKey && ev.key === '/') return B.call (x, 'set', ['search', 'content', p, 'query'], B.get ('search', 'content', p, 'query') === undefined ? '' : undefined);
+      if (ev.metaKey && ev.key === '/') {
+         var search = c ('#search-text-' + (p + 1)) || c ('#search-messages-' + (p + 1));
+         if (search && document.activeElement !== search) {
+            ev.preventDefault ();
+            search.focus ();
+            return search.select ();
+         }
+         return B.call (x, 'set', ['search', 'content', p, 'query'], B.get ('search', 'content', p, 'query') === undefined ? '' : undefined);
+      }
 
       if (ev.target && ev.target.id === 'search-text-' + (p + 1) && ! ev.isComposing) {
          if (ev.key === 'Escape') {
@@ -687,8 +717,19 @@ B.mrespond ([
       if (ev.key === 'Enter' && c ('#create-file') && ! c ('#create-file').disabled) return B.call (x, 'create', 'file');
       if (ev.key === 'Enter' && c ('#edit-file') && ! c ('#edit-file').disabled) return B.call (x, 'rename', 'file', B.get ('edit', 'file', 'oldName'), B.get ('edit', 'file', 'newName').trim ());
 
+      if (ev.target && ev.target.isContentEditable && ev.metaKey && inc (['b', 'i', 'u'], ev.key)) return ev.key === 'u' ? ev.preventDefault () : undefined;
       shortcut ('b', ev, x, 'navigate', 'home');
+      shortcut ('h', ev, x, 'navigate', 'home');
       if (names [p]) shortcut ('\\', ev, x, 'go', 'list', {[p]: {full: full === undefined, name: names [p]}});
+      if (names [p]) shortcut ('0', ev, x, 'go', 'list', {[p]: undefined});
+      if (ev.metaKey && /^[1-8]$/.test (ev.key) && c ('#tile-' + ev.key)) {
+         ev.preventDefault ();
+         c ('#tile-' + ev.key).click ();
+      }
+      if (ev.metaKey && ev.key === '9' && c ('#pane-' + ((full === undefined ? p : full) + 1))) {
+         ev.preventDefault ();
+         c ('#pane-' + ((full === undefined ? p : full) + 1)).click ();
+      }
       if (ev.key === 'Escape' && full !== undefined && ! (editor [full] && editor [full].hasFocus ())) return B.call (x, 'go', 'list', {[full]: {name: names [full]}});
 
       if (B.get ('new', 'file') === undefined) {
@@ -704,11 +745,12 @@ B.mrespond ([
          if (ev.metaKey && ev.key === 'e') {
             ev.preventDefault ();
             B.call (x, 'set', ['new', 'file'], '');
-            B.call (x, 'set', ['new', 'type'], 'file');
+            B.call (x, 'set', ['new', 'type'], 'chat');
          }
          if (ev.metaKey && ev.key === 'm' && editor [p]) {
             ev.preventDefault ();
-            editor [p].focus ();
+            if (editor [p].hasFocus ()) editor [p].getInputField ().blur ();
+            else editor [p].focus ();
          }
          if (names [p]) shortcut ('u', ev, x, 'remove', 'file', names [p]);
          if (ev.metaKey && (ev.key === 'j' || ev.key === 'k')) {
@@ -718,7 +760,7 @@ B.mrespond ([
                step.click ();
             }
          }
-         if (names [p] && ! B.get ('edit', 'file')) shortcut ('y', ev, x, 'set', ['edit', 'file'], {
+         if (names [p] && ! B.get ('edit', 'file') && ! B.get ('project', 'read')) shortcut ('y', ev, x, 'set', ['edit', 'file'], {
             newName: names [p],
             oldName: names [p],
          });
@@ -800,13 +842,15 @@ B.mrespond ([
       if (B.get ('view') !== 'list' || x.path [1] === 'previews') return;
       var prefix = B.get ('search', 'list', 'folder') ? B.get ('search', 'list', 'folder') + '/' : '';
       var search = B.get ('search', 'list', 'query');
-      var seen = {};
+      var seen = {}, shown = 0, limit = B.get ('list', 'limit') || pageSize;
       dale.go (dale.fil (B.get ('list', 'items'), undefined, function (file) {
          if (file.name.indexOf (prefix) !== 0) return;
-         if (search) return (search !== search.toLowerCase () ? file.name : file.name.toLowerCase ()).indexOf (search) !== -1 ? file : undefined;
+         if (search) return (search !== search.toLowerCase () ? file.name : file.name.toLowerCase ()).indexOf (search) !== -1 && shown++ < limit ? file : undefined;
          var rest = file.name.slice (prefix.length).split ('/');
-         if (rest.length === 1) return file;
-         var entries = seen [rest [0]] = seen [rest [0]] || [];
+         if (rest.length === 1) return shown++ < limit ? file : undefined;
+         if (seen [rest [0]] === undefined) seen [rest [0]] = shown++ < limit ? [] : false;
+         var entries = seen [rest [0]];
+         if (! entries) return;
          if (entries.indexOf (rest [1]) === -1 && entries.length < folderPreviewLimit) entries.push (rest [1]);
          if (rest.length === 2 && entries.indexOf (rest [1]) !== -1) return file;
       }), async function (file) {
@@ -1442,11 +1486,48 @@ B.mrespond ([
       });
    }],
 
-   ['change', ['search', 'content', /^\d$/, 'query'], function (x) {
-      B.call (x, 'highlight', 'content', x.path [2]);
+   ['change', ['search', 'content', /^\d$/, 'query'], function (x, query, previous) {
+      var index = x.path [2];
+      B.call (x, 'highlight', 'content', index);
+      var viewport = c ('#messages-' + (index + 1));
+      if (viewport && query === '' && previous === undefined) {
+         var top = dale.stopNot (Array.from (viewport.querySelectorAll ('[id^="message-"]')), undefined, function (row) {
+            if (row.getBoundingClientRect ().bottom > viewport.getBoundingClientRect ().top) return row;
+         });
+         B.call (x, 'mset', ['search', 'content', index, 'message'], top && top.id.slice ('message-'.length));
+      }
+      if (! query || ! c ('#file-editor-' + (index + 1))) return;
+      editor [index].setCursor (editor [index].getCursor ('from'));
+      B.call (x, 'find', 'content', index);
    }],
 
    ['change', ['search', 'content', /^\d$/, 'query'], {priority: -1001}, function (x, query, previous) {
+      var viewport = c ('#messages-' + (x.path [2] + 1));
+      var anchor = B.get ('search', 'content', x.path [2], 'message');
+      if (viewport && anchor) {
+         var text = (content [x.path [2]] || '').toLowerCase ();
+         var rows = Array.from (viewport.querySelectorAll ('[id^="message-"]'));
+         var target = dale.stopNot (rows, undefined, function (row) {
+            if (text.indexOf (row.id.slice ('message-'.length)) >= text.indexOf (anchor)) return row;
+         }) || rows [rows.length - 1];
+         if (target) viewport.scrollTop += target.getBoundingClientRect ().top - viewport.getBoundingClientRect ().top;
+      }
+      if (window.CSS && CSS.highlights) {
+         var ranges = [];
+         dale.go (viewport && query ? Array.from (viewport.querySelectorAll ('.chat-message')) : [], function (message) {
+            var walker = document.createTreeWalker (message, NodeFilter.SHOW_TEXT);
+            while (walker.nextNode ()) {
+               var value = query !== query.toLowerCase () ? walker.currentNode.nodeValue : walker.currentNode.nodeValue.toLowerCase ();
+               for (var at = value.indexOf (query); at !== -1; at = value.indexOf (query, at + query.length)) {
+                  var range = new Range ();
+                  range.setStart (walker.currentNode, at);
+                  range.setEnd (walker.currentNode, at + query.length);
+                  ranges.push (range);
+               }
+            }
+         });
+         CSS.highlights.set ('chat-search-' + x.path [2], new Highlight (...ranges));
+      }
       if (B.get ('view') !== 'list' || query === undefined || previous !== undefined) return;
       var input = c ('#search-text-' + (x.path [2] + 1)) || c ('#search-messages-' + (x.path [2] + 1));
       if (input) {
@@ -2073,13 +2154,13 @@ views.tooltip = function (tooltip, placement) {
    });
 }
 
-views.spinny = function (color) {
+views.spinny = function (color, size) {
    return ['span', {
       class: 'dib f2 lh-solid spinny',
       style: style ({
          'animation-delay': -(Date.now () % 1000) + 'ms',
-         height: '0.5em',
-         width: '0.5em',
+         height: size || '0.5em',
+         width: size || '0.5em',
       }),
    }, ['LITERAL', '<svg xmlns="http://www.w3.org/2000/svg" class="db" viewBox="0 0 18 14" width="100%" height="100%">' + css.vibeyV (css.colors [color || 'vnearwhite'] || color) + '</svg>']];
 }
@@ -2234,12 +2315,17 @@ views.main = function () {
             ['body', {
                'background-color': css.colors.vmidnight,
                color: css.colors.vlightgray,
-               'font-family': '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+               'font-family': '"Recursive Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+               'font-variation-settings': '"CASL" 0.3',
                height: '100dvh',
                margin: 0,
                padding: 0,
             }],
             ['.vh-100', {height: '100dvh'}],
+            ['code, pre, .code', {
+               'font-family': '"Recursive Variable", Menlo, "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace',
+               'font-variation-settings': '"CASL" 0, "MONO" 1',
+            }],
 
             // *** COLORS ***
 
@@ -2312,7 +2398,8 @@ views.main = function () {
                'background-color': css.colors.vnavy,
                'border-radius': '1.125rem',
                color: css.colors.vnearwhite,
-               'font-family': 'Menlo, "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace',
+               'font-family': '"Recursive Variable", Menlo, "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace',
+               'font-variation-settings': '"CASL" 0, "MONO" 1',
                height: '100%',
             }],
             ['.CodeMirror-lines', {
@@ -2336,6 +2423,10 @@ views.main = function () {
                outline: '0.125rem solid ' + css.colors.vnearwhite,
             }],
             ['.CodeMirror .content-search-match', {
+               'background-color': css.colors.vorange,
+               color: css.colors.vblack,
+            }],
+            ['::highlight(chat-search-0), ::highlight(chat-search-1)', {
                'background-color': css.colors.vorange,
                color: css.colors.vblack,
             }],
@@ -2980,18 +3071,18 @@ var localPaths = function (html, folder, tile) {
    var fit = 'max-height: calc(100cqh - 6rem)';
    return html.replace (/<img\b/gi, '<img class="mw-100" style="' + fit + '"').replace (/(<a\b[^>]*?\bhref="((?![a-z][a-z0-9+.-]*:|\/|#)[^"]*\.(avif|bmp|gif|jpe?g|m4a|mov|mp3|mp4|ogg|png|wav|webm|webp))"[^>]*>)([\s\S]*?)<\/a>/gi, function (match, open, href, extension, text) {
       // Players go after the link, so clicking their controls doesn't follow it.
-      if (/^(m4a|mp3|ogg|wav)$/i.test (extension)) return match + '<audio class="db mt2 mw-100" controls src="' + href + '"></audio>';
-      if (/^(mov|mp4|webm)$/i.test (extension)) return match + '<video ' + (tile ? '' : 'autoplay ') + 'class="db mt2 mw-100" controls loop ' + (tile ? 'preload="none" ' : '') + 'src="' + href + '" style="' + fit + '"></video>';
-      return open + text + '<img alt="' + text.replace (/<[^>]*>/g, '').replace (/"/g, '&quot;') + '" class="db mt2 mw-100" src="' + href + '" style="' + fit + '"></a>';
+      if (/^(m4a|mp3|ogg|wav)$/i.test (extension)) return match + '<audio class="db mt2 mw-100" controls data-generated src="' + href + '"></audio>';
+      if (/^(mov|mp4|webm)$/i.test (extension)) return match + '<video ' + (tile ? '' : 'autoplay ') + 'class="db mt2 mw-100" controls data-generated loop ' + (tile ? 'preload="none" ' : '') + 'src="' + href + '" style="' + fit + '"></video>';
+      return open + text + '<img alt="' + text.replace (/<[^>]*>/g, '').replace (/"/g, '&quot;') + '" class="db mt2 mw-100" data-generated src="' + href + '" style="' + fit + '"></a>';
    }).replace (/(<(a|audio|img|video)\b[^>]*?\b(?:href|src)=")(?![a-z][a-z0-9+.-]*:|\/|#)([^"]*)"/gi, function (match, prefix, tag, src) {
-      var parts = folder ? folder.split ('/') : [];
+      var parts = folder ? folder.split ('/') : [], original = src;
       try {src = decodeURI (src.replace (/&amp;/g, '&'));} catch (error) {}
       dale.go (src.split (/[?#]/) [0].split ('/'), function (part) {
          if (part === '..') parts.pop ();
          else if (part !== '.' && part !== '') parts.push (part);
       });
-      if (tag.toLowerCase () === 'a') return prefix + '#/f/#lp/' + filePath (parts.join ('/')) + '"';
-      return prefix + '/f/' + filePath (parts.join ('/')) + '"';
+      if (tag.toLowerCase () === 'a') return prefix + '#/f/#lp/' + filePath (parts.join ('/')) + '" data-path="' + original + '"';
+      return prefix + '/f/' + filePath (parts.join ('/')) + '" data-path="' + original + '"';
    });
 }
 
@@ -3011,6 +3102,21 @@ views.list = function () {
    return B.view ([['mobile'], ['project', 'name'], ['project', 'read'], ['files', 0, 'name'], ['files', 1, 'name'], ['files', 0, 'full'], ['files', 1, 'full'], ['user', 'id'], ['project', 'pseudo'], ['project', 'id']], function (mobile, project, read, first, second, firstFull, secondFull, userId, pseudo, projectId) {
       var all, previews, search, folder, prefix;
       var names = [first, second];
+      var canCreate = ! read || (pseudo && pseudo !== 'public');
+      var create = pseudo ? B.ev ('start', 'project') : B.ev (['set', ['new', 'file'], ''], ['set', ['new', 'type'], 'chat']);
+      var plusTile = function () {
+         return ! canCreate ? '' : ['button', {
+            'aria-label': 'Add',
+            class: 'b--dashed ba bg-transparent br3 dim f3 flex flex-column fw7 items-center justify-center pointer relative vborderblue-border vgreen',
+            onclick: create,
+            style: style ({
+               'border-width': '0.1875rem',
+               height: mobile ? 'calc((100vw - 2rem) * 8 / 21)' : '11rem',
+            }),
+            title: 'Add',
+            type: 'button',
+         }, [views.tooltip ('E', 'right'), ['i', {class: 'bi bi-plus-lg', style: style ({'font-size': '4rem'})}], 'Add']];
+      };
       // On mobile, an open file always takes the full pane.
       var full = firstFull ? 0 : secondFull ? 1 : mobile && (first || second) ? (first ? 0 : 1) : undefined;
       var refresh = function () {
@@ -3027,7 +3133,7 @@ views.list = function () {
          var publicProjects = dale.fil (B.get ('list', 'projects'), undefined, function (other) {
             if (other.public) return other;
          });
-         var projects = prefix || B.get ('show', 'chats') || ! B.get ('list', 'projects') ? [] : (pseudo === 'public' ? [] : [{id: 'public', name: 'public', preview: publicProjects.slice (0, 8), previewCount: publicProjects.length}]).concat (B.get ('list', 'projects'));
+         var projects = prefix || B.get ('show', 'chats') || ! B.get ('list', 'projects') ? [] : (pseudo === 'public' || B.get ('user', 'mode') !== 'cloud' ? [] : [{id: 'public', name: 'public', preview: publicProjects.slice (0, 8), previewCount: publicProjects.length}]).concat (B.get ('list', 'projects'));
          return dale.fil (projects, undefined, function (other) {
             if (! search || (search !== search.toLowerCase () ? other.name : other.name.toLowerCase ()).indexOf (search) !== -1) return {... other, project: true};
          }).concat (prefix || B.get ('show', 'chats') ? [] : dale.go (B.get ('apps') || [], function (port) {
@@ -3085,16 +3191,25 @@ views.list = function () {
                'object-fit': big ? 'contain' : 'cover',
                'pointer-events': 'none',
             }),
-         }] : /\.(avif|bmp|gif|jpe?g|png|svg|webp)$/i.test (name) ? ['img', {
-            alt: name,
-            class: 'bg-black-10 br2 flex-auto',
-            loading: 'lazy',
-            src: '/f/' + filePath (name),
+         }] : /\.(avif|bmp|gif|jpe?g|png|svg|webp)$/i.test (name) ? ['div', {
+            class: 'bg-black-10 br2 flex-auto overflow-hidden relative',
             style: style ({
                'min-width': '0',
-               'object-fit': big ? 'contain' : 'cover',
             }),
-         }] : text === false ? ['div', {class: 'bg-black-10 br2 flex-auto overflow-hidden relative'}, [
+         }, [
+            ['div', {class: 'absolute absolute--fill flex items-center justify-center'}, views.spinny ('white')],
+            ['img', {
+               alt: name,
+               class: 'absolute absolute--fill br2 h-100 w-100',
+               loading: 'lazy',
+               onerror: 'this.previousSibling.style.display = "none"',
+               onload: 'this.previousSibling.style.display = "none"',
+               src: '/f/' + filePath (name),
+               style: style ({
+                  'object-fit': big ? 'contain' : 'cover',
+               }),
+            }],
+         ]] : text === false ? ['div', {class: 'bg-black-10 br2 flex-auto overflow-hidden relative'}, [
             ['pre', {
                class: 'absolute absolute--fill code f7 lh-copy ma0 o-40 pa2',
                style: style ({
@@ -3184,6 +3299,7 @@ views.list = function () {
          var host = projectId === 'vibey-host' && file.name === 'APP:5353';
          return ['div', {
             class: 'bg-vnavy br3 ' + (host ? '' : 'dim ') + 'flex flex-column flex-shrink-0 overflow-hidden ' + (host ? '' : 'pointer ') + 'relative shadow-4 vlightblue' + (small ? '' : ' project-tile'),
+            id: small || file.entry || host || index > 7 ? undefined : 'tile-' + (index + 1),
             onclick: file.entry || host ? undefined : B.ev (['stop', 'propagation', {raw: 'event'}], file.project ? ['navigate', 'files/' + file.id] : file.folder ? ['go', 'list', {
                folder: file.name,
                search: '',
@@ -3236,12 +3352,13 @@ views.list = function () {
                   'padding-top': small ? '0.1667rem' : undefined,
                }),
             }, [
+               small || file.entry || host || index > 7 ? '' : views.tooltip (String (index + 1), 'right'),
                ['i', {class: 'bi flex-shrink-0 lh-solid ' + (small ? 'f6 ' : 'f4 ') + tileIcon}],
                ['div', {
                   class: (small ? 'f7' : 'f6') + ' flex-auto fw7 truncate',
                   title: file.name,
                }, [
-                  file.project ? (file.ownerUsername && file.owner !== userId ? file.ownerUsername + '/' : '') + file.name : ((small ? file.name.split ('/').pop () : file.name.slice (prefix.length)) + (file.folder ? '/' : '')).replace (/([^/])\.[^./]{1,4}$/, '$1'),
+                  ['span', file.project ? (file.ownerUsername && file.owner !== userId ? file.ownerUsername + '/' : '') + file.name : ((small ? file.name.split ('/').pop () : file.name.slice (prefix.length)) + (file.folder ? '/' : '')).replace (/([^/])\.[^./]{1,4}$/, '$1')],
                   /\.chat\.md$/.test (file.name) ? B.view ([['pending', 0, 'messages'], ['pending', 1, 'messages']], function (first, second) {
                      return ['span', (first || []).concat (second || []).some (function (k) {return k.indexOf (file.name) !== -1;}) ? ['span', {class: 'dib ml1', style: style ({transform: 'scale(0.75)'})}, views.spinny ('vnearwhite')] : ''];
                   }) : '',
@@ -3350,10 +3467,11 @@ views.list = function () {
                         }, [['i', {class: 'bi bi-globe mr1'}], 'public']],
                         ['i', {class: 'bi bi-chevron-right f6 flex-shrink-0 vmidblue'}],
                      ]) : ['div', {
-                        class: 'dim flex flex-shrink-0 items-end pointer',
+                        class: 'dim flex flex-shrink-0 items-end pointer relative',
                         onclick: B.ev ('navigate', 'home', {raw: 'event.metaKey || event.ctrlKey'}),
                         title: 'Home',
                      }, [
+                        views.tooltip ('H', 'below'),
                         ['i', {class: 'bi bi-house-fill f3 lh-solid'}],
                         ['i', {class: 'bi bi-tree-fill f5 lh-solid vgreen'}],
                      ]],
@@ -3445,6 +3563,7 @@ views.list = function () {
                      }),
                   }, [
                      ['div', {class: 'flex-auto relative'}, [
+                        views.tooltip ('S', 'corner'),
                         ['i', {
                            class: 'absolute bi bi-search left-1 project-input-icon vmidblue',
                            style: style ({
@@ -3479,10 +3598,10 @@ views.list = function () {
                            type: 'button',
                         }, ['i', {class: 'bi bi-chat-left-dots'}]],
                      ]],
-                     read && ! (pseudo && pseudo !== 'public') ? '' : ['button', {
+                     ! canCreate ? '' : ['button', {
                         'aria-label': 'New file',
                         class: 'bg-vgreen bn f5 flex flex-shrink-0 fw6 items-center justify-center pointer vdeepnavy',
-                        onclick: pseudo ? B.ev ('start', 'project') : B.ev (['set', ['new', 'file'], ''], ['set', ['new', 'type'], 'file']),
+                        onclick: create,
                         style: style ({
                            'border-radius': '0.75rem',
                            gap: '0.5rem',
@@ -3495,11 +3614,13 @@ views.list = function () {
                ]];
             }),
             (function () {
-               var grid = function () {return B.view ([['apps'], ['list', 'items'], ['list', 'loading'], ['list', 'previews'], ['list', 'projects'], ['search', 'list', 'folder'], ['search', 'list', 'query'], ['show', 'chats']], function () {
+               var grid = function () {return B.view ([['apps'], ['list', 'items'], ['list', 'loading'], ['list', 'projects'], ['search', 'list', 'folder'], ['search', 'list', 'query'], ['show', 'chats']], function () {
                   refresh ();
                   if (B.get ('list', 'loading')) return ['div', {class: 'flex flex-auto items-center justify-center'}, ['div', {style: style ({transform: 'scale(4)'})}, views.spinny ()]];
+                  var items = list ();
                   return ['div', {
                      class: 'flex-auto overflow-y-auto pb3 pt1 ' + (mobile ? 'ph2' : 'ph3'),
+                     onscroll: items.length > pageSize ? 'var limit = B.get ("list", "limit") || pageSize; if (limit < ' + items.length + ' && this.scrollTop + this.clientHeight > this.scrollHeight - 400) B.call ("set", ["list", "limit"], limit + pageSize)' : undefined,
                      style: style ({
                         'align-content': 'start',
                         display: 'grid',
@@ -3554,8 +3675,24 @@ views.list = function () {
                            })],
                         ]];
                      }),
-                     dale.go (list (), function (file, index) {
-                        return card (file, index);
+                     B.view ([['list', 'limit'], ['list', 'previews']], function (limit) {
+                        refresh ();
+                        var items = list ();
+                        limit = limit || pageSize;
+                        var perScreen = (mobile || first || second ? 1 : 4) * Math.floor (window.innerHeight / (mobile ? (window.innerWidth - 32) * 8 / 21 : 176));
+                        return ['div', {style: style ({display: 'contents'})}, [
+                           items.length + 1 > perScreen ? plusTile () : '',
+                           dale.go (items.slice (0, limit), function (file, index) {
+                              return card (file, index);
+                           }),
+                           limit < items.length ? ['div', {
+                              class: 'flex items-center justify-center pv3',
+                              style: style ({
+                                 gap: '1rem',
+                                 'grid-column': '1 / -1',
+                              }),
+                           }, dale.go (dale.times (3), function () {return views.spinny (undefined, mobile ? 'calc((100vw - 3rem) / 3)' : '8rem')})] : plusTile (),
+                        ]];
                      }),
                   ]];
                })};
@@ -3570,17 +3707,22 @@ views.list = function () {
                         width: {fp: '100%', lp: '61.8%', rp: '38.2%'} [at],
                      }),
                   }, ['div', {class: 'h-100 relative'}, views.filePane ({name: project, read: read}, index, {
+                        create: canCreate ? views.railButton ('bi-plus-lg', 'Add', {
+                           onclick: create,
+                           title: 'Add',
+                        }, false, 'E') : '',
+                        panes: mobile ? '' : (function (option) {
+                           return views.railButton (option [0], option [1], {
+                              id: 'pane-' + (index + 1),
+                              onclick: B.ev ('go', 'list', option [3]),
+                              title: option [2],
+                           }, false, '9');
+                        }) ({
+                           fp: ['bi-arrow-bar-left', 'Left', 'Shift to the left pane', {0: {name: names [index]}, 1: {name: names [1 - index]}}],
+                           lp: ['bi-arrow-bar-right', 'Right', 'Shift to the right pane', {0: {name: names [1 - index]}, 1: {name: names [index]}}],
+                           rp: ['bi-fullscreen', 'Full', 'Show full', {[index]: {full: true, name: names [index]}}],
+                        } [at]),
                         actions: [
-                           mobile ? '' : dale.go ([
-                              ['lp', 'bi-arrow-bar-left', 'Left', 'Shift to the left pane', {0: {name: names [index]}, 1: {name: names [1 - index]}}],
-                              ['rp', 'bi-arrow-bar-right', 'Right', 'Shift to the right pane', {0: {name: names [1 - index]}, 1: {name: names [index]}}],
-                              ['fp', 'bi-fullscreen', 'Full', 'Show full', {[index]: {full: true, name: names [index]}}],
-                           ], function (option) {
-                              if (option [0] !== at) return views.railButton (option [1], option [2], {
-                                 onclick: B.ev ('go', 'list', option [4]),
-                                 title: option [3],
-                              });
-                           }),
                            read || ! /\.chat\.md$/.test (names [index]) ? '' : views.railButton ('bi-eraser', 'Fresh', {
                               onclick: B.ev ('create', 'message', index, 'all', 'fresh'),
                               title: 'Fresh context: AI messages after this see only the system prompt, main.md and what follows',
@@ -3646,20 +3788,20 @@ views.list = function () {
                      }),
                   }, [
                      ['button', {
-                        class: 'br2 f6 fw6 pointer pv2 relative ' + (mobile ? 'ph2 ' : 'ph3 ') + (newType === 'file' ? 'bg-vgreen bn' : 'ba bg-transparent vborderblue-border vgray'),
-                        onclick: B.ev ('set', ['new', 'type'], 'file'),
-                     }, [
-                        newType === 'file' ? '' : views.tooltip ('F'),
-                        ['i', {class: 'bi bi-file-text mr1'}],
-                        'File',
-                     ]],
-                     ['button', {
                         class: 'br2 f6 fw6 pointer pv2 relative ' + (mobile ? 'ph2 ' : 'ph3 ') + (newType === 'chat' ? 'bg-vgreen bn' : 'ba bg-transparent vborderblue-border vgray'),
                         onclick: B.ev ('set', ['new', 'type'], 'chat'),
                      }, [
                         newType === 'chat' ? '' : views.tooltip ('I'),
                         ['i', {class: 'bi bi-chat-dots mr1'}],
                         'Chat',
+                     ]],
+                     ['button', {
+                        class: 'br2 f6 fw6 pointer pv2 relative ' + (mobile ? 'ph2 ' : 'ph3 ') + (newType === 'file' ? 'bg-vgreen bn' : 'ba bg-transparent vborderblue-border vgray'),
+                        onclick: B.ev ('set', ['new', 'type'], 'file'),
+                     }, [
+                        newType === 'file' ? '' : views.tooltip ('F'),
+                        ['i', {class: 'bi bi-file-text mr1'}],
+                        'File',
                      ]],
                      mobile ? '' : ['button', {
                         class: 'ba bg-transparent br2 f6 fw6 o-40 ph3 pv2 vborderblue-border vgray',
@@ -3809,23 +3951,19 @@ views.filePane = function (project, index, extras) {
                views.railButton ('bi-x-lg', 'Close', {
                   onclick: B.ev ('go', 'list', {[index]: undefined}),
                   title: 'Close',
-               }),
-               extras.pill (),
+               }, false, '0'),
+               extras.create,
+               extras.panes,
+               /\.(avif|bmp|gif|heic|ico|jpe?g|png|svg|webp)$/i.test (file.name) ? extras.pill () : '',
+               ! isChat && (isMd || isHtml) && ! project.read ? views.railButton (mode === 'edit' ? 'bi-eye' : 'bi-pencil', mode === 'edit' ? 'View' : 'Edit', {
+                  onclick: B.ev ('set', ['files', index, 'mode'], mode === 'edit' ? 'view' : 'edit'),
+                  title: mode === 'edit' ? 'View' : 'Edit',
+               }, false, 'I') : '',
                views.railButton ('bi-link-45deg', 'Link', {
                   href: isApp ? appUrl : '/f/' + filePath (file.name),
                   target: '_blank',
                   title: 'Open file directly',
                }),
-               ! isChat && (isMd || isHtml) && ! project.read ? [
-                  views.railButton ('bi-eye', 'View', {
-                     onclick: B.ev ('set', ['files', index, 'mode'], 'view'),
-                     title: 'View',
-                  }, mode !== 'edit', mode === 'edit' ? 'I' : ''),
-                  views.railButton ('bi-pencil', 'Edit', {
-                     onclick: B.ev ('set', ['files', index, 'mode'], 'edit'),
-                     title: 'Edit',
-                  }, mode === 'edit', mode !== 'edit' ? 'I' : ''),
-               ] : '',
                isClientApp && ! project.read ? views.railButton (mode === 'run' ? 'bi-stop' : 'bi-play', mode === 'run' ? 'Stop' : 'Run', {
                   onclick: B.ev ('set', ['files', index, 'mode'], mode === 'run' ? 'edit' : 'run'),
                   title: mode === 'run' ? 'Stop app' : 'Run app',
@@ -3842,17 +3980,17 @@ views.filePane = function (project, index, extras) {
                   title: 'Sync ' + file.name.slice (6, -3) + ' from ' + file.name,
                }) : '',
                extras.actions,
-               isApp ? '' : views.railButton ('bi-pencil', 'Rename', {
+               isApp ? '' : views.railButton ('bi-download', 'Down', {
+                  onclick: B.ev ('download', 'file', index),
+                  title: 'Download file',
+               }),
+               isApp || project.read ? '' : views.railButton ('bi-input-cursor-text', 'Rename', {
                   onclick: B.ev ('set', ['edit', 'file'], {
                      newName: file.name,
                      oldName: file.name,
                   }),
                   title: 'Rename file',
                }, false, 'Y'),
-               isApp ? '' : views.railButton ('bi-download', 'Get', {
-                  onclick: B.ev ('download', 'file', index),
-                  title: 'Download file',
-               }),
                isApp || project.read ? '' : views.railButton ('bi-trash', 'Delete', {
                   onclick: B.ev ('remove', 'file', file.name),
                   style: style ({
@@ -4000,11 +4138,41 @@ views.filePane = function (project, index, extras) {
                srcdoc: content [index],
                title: file.name,
             }],
-         ]] : (isMd && mode === 'view') ?
+         ]] : (isMd && mode === 'view') ? ['div', {
+            class: 'flex flex-auto flex-column',
+            style: style ({
+               'min-height': '0',
+            }),
+         }, [
+            project.read ? '' : ['div', {
+               class: 'flex flex-shrink-0 ph2 pt1 vlightblue',
+               style: style ({
+                  gap: '0.25rem',
+               }),
+            }, dale.go ([
+               ['bi-type-bold', 'Bold', 'bold'],
+               ['bi-type-italic', 'Italic', 'italic'],
+               ['bi-type-h2', 'Heading', 'formatBlock', 'h2'],
+               ['bi-list-ul', 'Bulleted list', 'insertUnorderedList'],
+               ['bi-list-ol', 'Numbered list', 'insertOrderedList'],
+               ['bi-quote', 'Quote', 'formatBlock', 'blockquote'],
+               ['bi-link-45deg', 'Link', 'createLink'],
+            ], function (button) {
+               return ['button', {
+                  'aria-label': button [1],
+                  class: 'bg-transparent bn br2 color-inherit dim f5 pointer ph2 pv1',
+                  onmousedown: 'event.preventDefault (); format ("' + button [2] + '"' + (button [3] ? ', "' + button [3] + '"' : '') + ')',
+                  title: button [1],
+                  type: 'button',
+               }, ['i', {class: 'bi ' + button [0]}]];
+            })],
             ['div', {
-               class: 'flex-auto lh-copy overflow-auto ph3 pv2 vnearwhite',
+               class: 'flex-auto lh-copy outline-0 overflow-auto ph3 pv2 vnearwhite',
+               contenteditable: project.read ? undefined : 'true',
+               oninput: project.read ? undefined : B.ev ('edit', 'file', index, {raw: 'toMarkdown (this)'}),
                opaque: true,
-            }, ['LITERAL', localPaths (marked.parse (content [index] || '', {breaks: true}), file.name.split ('/').slice (0, -1).join ('/'))]]
+            }, ['LITERAL', localPaths (marked.parse (content [index] || '', {breaks: true}), file.name.split ('/').slice (0, -1).join ('/'))]],
+         ]]
             : ['div', {
                class: 'flex-auto mt2 overflow-hidden',
                id: 'file-editor-' + (index + 1),
@@ -4565,7 +4733,7 @@ views.chat = function (read, name, index) {
                      /^pending 1$/m.test (head) && body.split ('\n').length > 20 ? stopButton () : '',
                   ]],
                   ['div', {
-                     class: 'border-box chat-message lh-copy mw-100 vnearwhite' + (isToolResult ? '' : ' pv1') + (shell || /^ai-/.test (from) ? ' code' : ''),
+                     class: 'border-box chat-message lh-copy mw-100 vnearwhite' + (isToolResult ? '' : ' pv1') + (shell ? ' code' : ''),
                      opaque: true,
                      style: style ({
                         'font-size': from === userId ? '1.125rem' : undefined,

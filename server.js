@@ -829,7 +829,7 @@ project.read = async function (proj, path, mode) {
 project.media = async function (rq, rs, proj, path) {
    var quoted = Path.quote (path);
    var stat = await project.run (proj, 'test -f ' + quoted + ' || exit 44; wc -c < ' + quoted, {catch: true});
-   if (rs.destroyed) return;
+   if (rs.destroyed) return (rs.log.code = 499, cicek.apres (rs));
    if (stat.code === 44) return reply (rs, 404, fourohfour, 'html');
    if (stat.code) return reply (rs, 500);
    var size = Number (stat.stdout), start = 0, end = size - 1, code = 200;
@@ -887,8 +887,8 @@ project.media = async function (rq, rs, proj, path) {
          });
       },
    });
-   if (rs.destroyed) return;
-   if (result.code !== 0 || sent !== length) return rs.headersSent ? rs.destroy () : reply (rs, 500);
+   if (rs.destroyed) return (rs.log.code = 499, cicek.apres (rs));
+   if (result.code !== 0 || sent !== length) return rs.headersSent ? (rs.destroy (), cicek.apres (rs)) : reply (rs, 500);
    if (! rs.headersSent) begin ();
    rs.end (function () {cicek.apres (rs)});
 }
@@ -1522,6 +1522,7 @@ var routes = [
             ['link', {rel: 'manifest', href: 'manifest.json'}],
             ['link', {rel: 'apple-touch-icon', href: 'icon/icon-180.png'}],
             ['meta', {name: 'theme-color', content: '#1a1a2e'}],
+            ['link', {rel: 'stylesheet', href: 'assets/@fontsource-variable/recursive/full.css'}],
             ['link', {rel: 'stylesheet', href: 'assets/bootstrap-icons/font/bootstrap-icons.min.css'}],
             ['link', {rel: 'stylesheet', href: 'assets/codemirror/lib/codemirror.css'}],
             ['link', {rel: 'stylesheet', href: 'assets/normalize.css/normalize.css'}],
@@ -1536,6 +1537,8 @@ var routes = [
             ['script', {src: 'assets/codemirror/mode/python/python.js'}],
             ['script', {src: 'assets/gotob/gotoB.min.js'}],
             ['script', {src: 'assets/marked/lib/marked.umd.js'}],
+            ['script', {src: 'assets/turndown/dist/turndown.js'}],
+            ['script', {src: 'assets/turndown-plugin-gfm/dist/turndown-plugin-gfm.js'}],
             ['script', 'var models = ' + JSON.stringify (models)],
             ['script', {src: 'cell.js'}],
             ['script', {src: 'client.js'}],
@@ -2400,6 +2403,9 @@ var routes = [
       ]));
       var headers = {
          'access-control-allow-origin': '*',
+         // TODO: remove content-encoding and content-length when cicek sets content-length in cicek.reply
+         'content-encoding': false,
+         'content-length': buffer.length,
          'content-type': markdown ? 'text/html' : mime.lookup (path) || 'application/octet-stream',
          'cache-control': 'private, no-cache',
          'x-content-type-options': 'nosniff',

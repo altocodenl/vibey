@@ -1,5 +1,90 @@
 # Vibey development notes
 
+## 2026-12-16
+
+What if intelligence is no longer the limiting factor?
+
+Claude: "Destek's niche is that @count:status @group:host @last:7d is a single line of flat terms."
+
+From an autopoietic perspective, the Confucian injunction to start with proper naming is not a mere convention. If names are the representation, a proper name is a correct unfolding, from which other correct unfoldings can follow. If autopoiesis is call and response, the proper unfolding starts with a good name, which essentially means the same as a good call, from where a good response can follow.
+
+Envision the eight use cases in my head, this is the practical dreaming that can be done away from keyboard.
+
+The bucket is a concept! A big folder where your files are not in your server. Slower, can incur costs when downloading after 3x, but essential for large backups that don't fit in your server. This has to happen. Perhaps, instead of "bucket", it should be "archive". From an "archive" you can write and read and delete, but not much else. If you need to run things against it, you need to bring things to a folder in your server, in the same way that you bring disk into memory to work on data.
+My phone is getting full, I need to implement this ASAP.
+
+The visual identity for vibey hasn't landed yet.
+
+Thinking of documents, the triptych is doc, spreadsheet and slides. For doc, we can do with a whsiwyg document editor, presentations are covered by html, spreadsheets are the big gap.
+
+https://simonwillison.net/2026/Dec/13/astra-is-a-beast/
+meta lesson: with code becoming cheaper and easier, it is becoming a solution for things considered outside of its domain (for example, video generation)
+
+Email is unified and searchable, that's why it's powerful. On top of it being a protocol.
+
+From Ray Ozzie: for companies, show the benefit in a quantifiable way. But for individuals, what's the equivalent?
+
+DONE:
+- Play with fonts.
+- Fix cmd+m to toggle chat window
+- Show S toggle for search
+- Fix short lowercase project names being considered as extension (`code`)
+- Improve search in docs and chats
+- Make command+0 close the selected pane.
+- Fire cicek.apres when streaming media
+- Don't show "rename" button if you have no access
+- Don't show public projects in local, it makes no sense
+- Move left and right just below close. Hide < and > unless we're seeing a picture. Show either edit or view, not both. Replace "Get" with "Down". Read/edit should go on top of link. rename should have another icon, and go below Down. Full should show left, left should show right, and right should show full, and these toggles happen with meta+9.
+- Paginate client when more than 20 items, lazy load. For now, don't worry about long lists, even a huge list is less than 1mb.
+- Redo shortcuts: 1-8 should select the top 8 tiles.
+- Add a + button below Close, that triggers the plus modal. Always, by default, make chat the thing you create first (also put it to the left in the options of the create new modal). Also create a large + tile at the end of the list of tiles (and also at the beginning, if the screen is full) to trigger the create new modal.
+- whsiwyg document editor.
+
+TODO small:
+- PRIVATE key on access: reject any other access from anybody except the owner
+- Public project showing twice for invited user?
+- Solve why admin doesn't see vibey-host in local on first boot.
+
+TODO not so small:
+- Shortcuts iframe, for a user.
+- server apps: logs, run on the spot if it's a js with nohup and logs, if you have run permissions
+- notifications
+- thumbnails
+
+TODO big
+   - demos
+      - the trip
+      - the quote
+      - the checklist
+      - the website
+   - migration
+      - personal blog
+      - altocode home
+      - github repos
+      - user #2
+      - user #3
+   - devops
+      - simple client secret vault, with authenticator included
+      - destek
+         - logs
+         - stats
+         - pings
+      - renew wildcard subdomain automatically
+   - engine
+      - engine projects
+      - show better "in progress" state for projects in a new engine (do it on engine creation): build the images as soon as the engine is provisioned, show it as in progress in the db too
+      - vibey/engine.md: grant others the right to create projects & open ports
+      - redirect traffic from domain: certbot, redirect single path, redirect to folder (forbid going up past the original target)
+      - provision engines
+   - access
+      - ask for consent before running AI on a project you don't own
+      - email to project
+   - project
+      - autobackup
+      - CSRF tokens to prevent CSRF attacks between projects (CSRF from outside Vibey is already mostly covered by headers): support GET /auth/user, change prompt
+   - tests: local mode, client tests
+
+
 ## 2026-12-15
 
 Feeling in the singular.
@@ -16,6 +101,7 @@ DONE:
 - Allow to open breadcrumbs in new tab.
 
 TODO:
+- don't rename if you have no access
 - too many buttons, also view/edit, resort
 - don't show public projects in local, it makes no sense
 - Solve why admin doesn't see vibey-host in local on first boot.

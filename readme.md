@@ -447,7 +447,7 @@ File reads and message reads require read access to their path, which `PUBLIC` g
 - `keydown *`: tracks the Command key and handles the global test shortcut:
   - Command+Shift+L: calls `test all` if the logged in user is admin (matches Command plus uppercase `L`).
   - Meta: sets `key.command` to true, showing keyboard shortcut tooltips.
-  - Command+9: opens settings when logged in; in settings, Command+9 and Command+B call `go back`.
+  - Command+B: in settings, calls `go back`.
 - `keyup|blur *`: clears `key.command` when Meta is released or the window loses focus.
 - `test *`: sets `test` to `{enabled: true}`. Loads the client side test suite (`test.js`) only if the logged in user is admin.
 - `navigate <targetPath>`: reads and optionally updates the hash. `home` opens `#/f` on the user's personal subdomain, or on `public` when logged out. On a project host, `login` and `settings` open the main host. Code navigates to projects as `files/<projectId>[/<filename>]`, which loads the project's subdomain of the main host (from `list.projects`, or the project id), at `#/f`, or `#/f/#lp/<filename>` with the file in the left pane, from either host. If the current hash doesn't match the target path, it sets the hash. If the existing hash matches the target, it calls `read hash`.
@@ -506,22 +506,25 @@ Responders that take an `index` act on that pane: 0 is the left pane, 1 is the r
 
 - `keydown *`: handles shortcuts while in the list view, for the focused pane; returns without handling them while a project modal is open.
   - In the chat recipient input: Escape blurs it, Enter picks the only or exactly matching option, and ArrowUp/ArrowDown move through the options.
-  - Command+/: toggles content search; opening focuses and selects the input.
+  - Command+/: opens content search, or focuses and selects its input when open but unfocused; closes it when the input has focus.
   - Enter/Shift+Enter in text search: selects the next/previous match, wrapping around.
   - Escape in text search: clears the query and highlights, and returns focus to the editor at its cursor.
   - Command+D: when the chat recipient input is present, focuses it and selects its text.
   - Command+Enter: when the chat editor is present, calls `create message` with the pane, recipient and draft body (the same action as Boom).
   - Enter: creates a file when the creation button is enabled, or renames the file when `#edit-file` is enabled.
-  - Command+B: navigates home.
+  - Command+B/Command+H: navigates home.
   - Command+\: toggles the pane full.
+  - Command+0: closes the pane.
+  - Command+9: clicks the pane's position button (full → left → right → full).
+  - Command+1 to Command+8: clicks the first eight tiles of the grid, when shown.
   - Escape: shows the full pane next to the other one again when its editor doesn't have focus; closes the creation or rename modal.
   - Command+S: outside creation, focuses search.
   - Command+O: outside creation, scrolls up by chat message when the chat is visible.
   - Command+I: outside creation, scrolls down by chat message when the chat is visible, otherwise toggles `files.<index>.mode` between `view` and `edit`; in creation, selects chat type.
-  - Command+E: opens file creation; in the creation modal, creates when enabled.
-  - Command+M: outside creation, focuses the pane's editor.
+  - Command+E: opens file creation with the chat type selected; in the creation modal, creates when enabled. The Add button, the Add button below Close in each pane and the dashed + tiles (at the end of the grid, and at its start when the tiles don't fit on one screen) open it the same way, or start a project from a pseudo project.
+  - Command+M: outside creation, focuses the pane's editor, or blurs it when it has focus.
   - Command+U: outside creation, deletes the pane's file; in creation, opens file upload.
-  - Command+J/Command+K: outside creation, opens the next/previous file in the focused pane, the same as the arrows in its pill.
+  - Command+J/Command+K: outside creation, when the pane shows an image, opens the next/previous file in the focused pane, the same as the arrows in its pill.
   - Command+Y: outside creation, opens rename if the pane has a file and rename is not already open.
   - Command+F: in creation, selects file type.
   - Command+R: in creation, opens folder upload.
@@ -547,7 +550,7 @@ Responders that take an `index` act on that pane: 0 is the left pane, 1 is the r
 - `upload cancel`: marks every queued or uploading file in `upload` as `cancelled`, aborting the uploads in flight, and calls `upload next`.
 - `change project|files`: recreates the CodeMirror editor of each pane whose editor container is present. Runs at low priority, only in the list view; ignores `project.size`, and skips a pane whose editor is still on the page when only the other pane changed. Enables Vim bindings when `user.settings.vi` is true and not on mobile, line wrapping and JavaScript/Python/Markdown modes. File editors (`#file-editor-<n>`) show line numbers, restore the cursor and scroll position stored at `editor.position.<project name>.<file>` (opening at the top when there is none) and store them silently on every cursor move and scroll; they are read-only while `content` is undefined or `project.read` is set, and loaded editor changes call `edit file` with the pane and full editor text. Chat editors (`#chat-editor-<n>`) disable `Cmd-D`, place the cursor at the end of the draft and update `messages.<index>.body`. Focusing an editor sets `files.<index>.focus` and clears the other pane's. Calls `highlight content` after editor setup and file edits.
 - `change project|files`: runs the client app of each pane. Runs at low priority, after rendering. A pane whose `#client-app-<n>` element and `content` match those of its running app is left alone. Otherwise, closes the running app: calls its `close`, ignoring errors, forgets the gotoB views inside its element, even when the element is no longer on the page, and empties it, keeping only `name` and `state` in `clientApp.<index>`. If `#client-app-<n>` is present, evaluates `content` as a function body, keeps the result in `clientApp.<index>`, along with the previous `state` if the pane's file is the same app, and calls its `load` with the element's id and the state path `clientApp.<index>.state`. Evaluation and load errors show a snackbar.
-- `change search.content.<index>.query`: calls `highlight content`; when search opens in the list view, focuses and selects the input after rendering.
+- `change search.content.<index>.query`: calls `highlight content`. In a text editor, calls `find content` from the start of the selection, so typing jumps to the first match at or after the cursor. In a chat, opening the search stores the message at the top of the viewport in `search.content.<index>.message`; after rendering, scrolls to the first matching message at or after it (or the last match), and highlights matches inside the messages through the CSS Custom Highlight API (`chat-search-<index>`). When search opens in the list view, focuses and selects the input after rendering.
 - `change view`: calls `highlight content` for both panes at low priority, after rendering.
 - `highlight content <index>`: highlights literal, case-insensitive matches for `search.content.<index>.query`, sets `search.content.<index>.count` and resets `search.content.<index>.current` to 0. Clears both integers when the query is empty or the pane has no text editor.
 - `find content <index> <backwards>`: selects, outlines and scrolls to the next/previous match, wrapping at either end. Sets the 1-based `search.content.<index>.current` without moving focus from search.
