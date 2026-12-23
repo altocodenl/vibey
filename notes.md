@@ -1,5 +1,165 @@
 # Vibey development notes
 
+## 2026-12-22
+
+Ideas that came while half asleep:
+- Wait, what if vibey is built around a linear sequence?! Instead of having nxm boxes, of different kinds, what if there's a single scroll stream that you can search, with everything in it? You either scroll it or search it. If things land in it in the order you created them, it might be more meaningful than alphabetical order. Like language, it's deceivingly simple, a chain of things you linearly put together. But that can represent anything.
+- Breaking ground is creating differentiation. How do users create content in a project? Right now, they are lost. I'm lost myself. How could we make it straightforward? Adding things in order? And if you want to change the order, you bump them up or down (with buttons) into the linear stream?
+- Plus also being able to add public stuff? Rather than the public project just being its island of islands, what if you could do an + Add that also brought something interesting from another project? A link to it? Or a link to a file of it?
+- The scroll (or search to narrow it down) would give you already enough info to know if you want to open it.
+- Do we even need folders? Could folders just be prefixes? Probably not, think of code and its large amounts of files. You need a way to expand/contract.
+- Do not use a for new, the options should be in place. Don't require a name, we can add it later, just use a placeholder.
+- A linear sequence is like an inbox!
+- And a linear sequence of items is also like the chat itself!
+- And heck, it's just like whatsapp, or youtube, or any app where you're scrolling a linear sequence.
+- On desktop, the scrollable stream could be on the right pane. Things open on the left, even a chat, if there's nothing. If there's something on the left and you open a chat, the chat goes on the right, covering the stream. But you can close the chat.
+- No, this is wrong. The chat should always open on the right. It's confusing to make it switch sides. The chat works on the substrate/accretion on the left. The prompt asks for it, unless the user overrides it. What happens on the left is a doc that is rich enough to be interactive, if necessary, something between text and an app, specifying the interesting information at hand.
+- The modes: scroll the stream to see where to start; open a chat on the right, covering the stream. See the accretion on the left, also be able to edit it.
+- Limiting the options on desktop could be liberating: stream only on the right, single column. On the left, the accretion or some nice empty space. On the right, the stream can be replaced with a chat, and when the chat is closed, the stream appears again. The search is there on the right, on the stream only.
+- How do we manage the levels of scale, to look inside projects and inside folders? How do we have a level of scale inside the stream without breaking the linearity? What I think doesn't work now is the scroll within a scroll. The scroll should remain linear, but we should allow for expanding/contracting a level of scale. I still don't see it.
+- On the phone, just the new stream, plus the quick switch between accretion and chat, perhaps with a flip card.
+
+Wilder idea. How could we do a free mode, where most of vibey is run locally? How could you run vibey locally just on a browser, without server, and still be able to do things and have a local model, or even connect a remote model?
+
+https://yegge.ai/essays/business-requirements-are-bullshit/
+"We always used to joke about a product so simple that it only had one button, which we pressed for you before it left the factory."
+"And it's painfully counterintuitive at times, but the best improvements often come from simplifying. The easiest way to build a product that kicks ass is to start with someone else's great idea (camcorders, for instance), and take stuff away."
+
+TODO:
+- New concept: stream; chat on the right only, accretion on the left. On the phone, just the new stream, plus the quick switch between accretion and chat, perhaps with a flip card.
+
+## 2026-12-21
+
+Focus on the few things, the feel of it.
+
+How would the default view work? Always have a doc open on the left, on which the chat generates changes. The prompt should instigate working either on main.md or on a doc referenced by it. The doc can have not just text, but images, even code (markdown with little snippets of client side code!). So, a rich doc. The chat has too much detail, or too little. The accretion should be the rich doc. The prompt can guide this.
+
+https://www.dcaulfield.com/complexity-kills-systems
+"Problems:
+No clear starting point.
+Some signs of a flow but lacks clarity.
+Everything is emphasised in the same way."
+"Things that are good:
+Starting point
+Chunked into 3 clear stages.
+No more than 5 items in each stage.
+Flow between stages
+Highlighted boxes / checkpoints act as anchors for critical information"
+
+I wonder if I should try to put a basic spreadsheet in vibey.
+
+Config later should go in vibey/config.md.
+
+Where do they live, your direct messages with others? They should live in both's home projects!
+
+TODO:
+- Prompt that focuses always on creating a single doc for following the work.
+
+## 2026-12-19
+
+"To get something that would produce a slightly different result it had to be completely different. In stating a new law you cannot make imperfections on a perfect thing;you have to have another perfect thing." -- Richard Feynman
+It needs to be done anew, on its own unfolding.
+
+Local buffer when offline in your project, sync afterwards.
+
+A shortcut is a link! An item can link to the other projects without containing them.
+
+Vibey brings back the possibility of two way links, but I don't see it yet.
+
+Move it all there, all my projects. Make it a living space. That's the acid test and the goal, anyway.
+
+"By such methods they gradually eliminated one little misery after another." -- Alfred Lansing, Endurance
+
+The homepage of one of my projects can be an html page pointing to actual vibey projects that are public or listed, then explore the files there. It also makes sense to make main (wow) the main page of the project in a way that's open by default!! MD of html? Heck, the project should open onto that one, like a github readme! It's the main accretion, or the welcoming accretion.
+
+What are the primitives that make sense (web/url, email, markdown, unix files and processes) on which I'm rebuilding it all?
+
+Minimalism is an after the flood, what could you take with you and what little you can reconstruct that's actually better overall than all that you lost?
+
+Each day's notes have the truth as I see it. Useful vulnerability.
+
+Better way to list files. Start with the name and a preview. Expand the preview, but don't scroll it. Don't lose space on the sides? And folders?
+
+Main on the left, chat on the right. On mobile? A quick toggle.
+
+Prompt should ask ai to update main unless the user prevents it in their own main, but the updates should be kind of a map to the rest, with links, so it's more informative than the raw list. Takes me back to 90s homepages and apache listings of files in a directory.
+
+I hate most systems out there because of their lack of representation, and because they're not cleanly built on fundamentals. They don't minimize the global function.
+
+The 80/20 principle is about a binary approach to reality, and nature's proportions ask that it is unbalanced.
+
+- Current pricing is prohibitive. Figure out a way to do 2 EUR/mo subscriptions. Find ways to scale, that's the goal anyway, you might as well make it as hard as you can in the right direction..
+- Make backups an add-on with prepay and automatic stop. It's an additional option, but you start without. Simplify.
+- Like the best Paris, it should be cheap and fun.
+- Operations will have to be minimal, at the very edge. vibey hosts running on dedicated servers grinding out on sharded redises.
+
+Vibey is an interesting higher level reverse proxy:
+- TLS termination is auth/access.
+- Mapping is from outside to project files or processes in engines.
+
+Project migration is recreation and it should be a hitch.
+
+Make vibey new view be main plus chat. In the phone also have a chat.
+
+Have a main chat too! Of course! Is it distinctive enough, a main doc and a main chat? Yeah, main.chat. Leave that extension. The icon is not enough.
+
+If done half decently, it can really replace dropbox and Google Drive. You have versions, and turn on backup. That's it. It's so much cheaper for most loads. Must provide good paths for migration.
+
+Chat/doc button to switch in mobile! In the bar, no need for anything else.
+
+Eventually: a browser os for the phone!! Why use something else? The browser is powerful enough.
+
+You have to write, doc on the left, chat on the right. It's the key, for the demo, that you set your prompt and tone interactively, not at the beginning.
+
+For thegoodstuff: just a file with format! It can be n files rg-ed. It could be self hosted and crawled by linking good stuffs between people! Format: type.name.further info
+
+TODO:
+- Add font colors and text background to docs, just that for now.
+- Quick project restore.
+- main.chat
+
+## 2026-12-18
+
+TODO:
+- add created date as field to sessions.
+- cloud mode while being local! can connect to vibey and access it, and bring projects into your local.
+- document command to run without internet if already run
+- add an open local model as option, with two levels.
+- import project .zip as new project
+- numbers on dialog of To
+- keep on playing media file when switching panes on it
+- "background" pane for media being reproduced, so you can listen to music inside vibey without a second tab.
+- when listing items on the left pane
+- highlight links with another color when in dark mode
+
+A good noun for "things": elements, items? They're not files, but they're almost files: folders, projects, apps. Digital items: ditems, dits?
+
+- Types of dit: file, folder, project, app.
+- Types of file: chat, text, media (piv/aud, maybe we can call it piva), html, spreadsheet?, db.
+
+It would be great to play civ2 in the browser.
+
+when admin is created on first login, fix race condition to get projects.
+
+"but a system around which a fellowship could form." -- Ritchie
+
+A cheap local model is key, if only to already have something to move your files into a folder. Still, how annoying it is that I cannot remember the syntax of `find`, for example, instead of running it myself.
+
+We're social. For almost everybody, anything begins as a conversation. Either an agent, or another human, or the three of you. Start with a chat. The agent is already there, particularly if you have a local model already. But where's the other person?
+Where does a direct message chat lives? On whose's project, whose's engine? Inside a project, it stays within the project itself. But more than a name, what gives it instant and strong entity is the list of names that are there in the conversation, plus the context.
+
+How could a group of trusted parties organize to block sources of threats, even or especially when those threats came from some users from their own systems? A sort of bayesian, real time list of attacks, where the trust you put in those reporting it you gauge and respond to algorithmically. And where you not just weigh in the bad, but also consider the not bad coming out of a certain part of the network.
+
+## 2026-12-17
+
+The thing to optimize for is deep feeling. 1) show it exists, replicably; 2) develop approaches to work on it.
+
+Use the agent to redo the nginx config intelligently. This means you need AI to do the configuration.
+
+- engine managed from settings just to add/remove, then their projects appear/disappear
+- access on engine projects
+- control nginx config: copy with a command in the engine, ai works it, then another command to take it. ai can also revert it.
+
 ## 2026-12-16
 
 What if intelligence is no longer the limiting factor?
