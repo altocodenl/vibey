@@ -584,7 +584,7 @@ editor 1 <CodeMirror instance>
 
 #### Store
 
-Entries indexed by pane (`clientApp`, `files`, `messages`, `pending`, `search content`, `sqlite`) follow `content`: the first entry is the left pane, the second is the right pane. Either pane can be shown full.
+Entries indexed by pane (`clientApp`, `files`, `messages`, `pending`, `search content`, `show actions`, `sqlite`) follow `content`: the first entry is the left pane, the second is the right pane. Either pane can be shown full.
 
 ```
 apps <array of ports> // Listening ports the caller can access, shown as `APP:<port>` entries above the files
@@ -620,12 +620,12 @@ fileEdits 1 content <string|undefined> // Set with `overwrite`
             oldText <string|undefined>
             overwrite <true|undefined> // Writes `content` as the whole file instead of replacing `oldText` with `newText`
           ...
-files 1 actions <true|undefined>
-        focus <true|undefined> // Set on the pane with focus only
+files 1 focus <true|undefined> // Set on the pane with focus only
         full <true|undefined> // Set on the pane shown full only; the other pane is hidden
         mode <edit|run|view> // `run` shows a client app running instead of its code
         name "..." // `APP:<port>` when an app is open
       2 ...
+flipped <true|undefined> // On mobile, with a file and a chat open, the card that holds them shows the chat
 key command <true|undefined>
 list items 1 mtime <integer> // Modification time in milliseconds since Unix epoch
              name "<filename>"
@@ -670,7 +670,9 @@ search content 1 count <integer>
                2 ...
        list folder "<path>|undefined" // Current folder; undefined at the root
             query <text|undefined>
-show chats <true|undefined> // Set by the chat button next to the file actions; the file list shows only `.chat.md` files and hides apps
+show actions 1 <true|undefined> // Set by the chevron next to a chat's name; shows the chat's right column with all its options instead of only the close button
+             2 ...
+     chats <true|undefined> // Set by the chat button next to the file actions; the file list shows only `.chat.md` files and hides apps
      message <filename> <messageId> <true|undefined>
      subscribe <true|undefined> // Subscription modal, opened by `start project` for users who can't create projects
 snackbar message <message>

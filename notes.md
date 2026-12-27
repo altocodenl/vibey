@@ -1,5 +1,40 @@
 # Vibey development notes
 
+## 2026-12-26
+
+https://yegge.ai/essays/the-anthropic-hive-mind/
+"Building for yourself is the only way to give your product a nonzero chance of success in the new world. Build something just for yourself, and make sure you love it so much that you *know* it’s how other people should be working."
+
+"When magic happens there, it happens very fast.
+They are generating luck, exactly what Eric Schmidt had wanted. But they are doing it much, much faster than Googlers could, because they are all 10x to 100x as productive as engineers who are using Cursor and chat today, and roughly 1000x as productive as Googlers were back in 2005."
+
+https://yegge.ai/essays/dear-google-cloud-your-deprecation-policy-is-killing-you/
+"For the moment, I’m going to make the bold assertion that Emacs is successful in large part, perhaps even mostly, because they take backwards compatibility so seriously. In fact, that’s the thesis of this essay. Successful long-lived open systems owe their success to building decades-long micro-communities around extensions/plugins, also known as a marketplace. I’ve ranted about Platforms before, and how important they are, and how Google has never once in their entire corporate history ever really understood what goes into making a successful open Platform, not counting Android or Chrome."
+
+Instead of "dits" (digital items), "its" (items). It also works even when you don't know its meaning.
+
+Yes, scrolling just on the right feels just right. I felt it in my gut immediately.
+
+What can be painful to make simple: cannot open a chat on the left, just full or on the right. Cannot open a second non-chat on the right, it's either left or full.
+
+DONE:
+- Scroll items ("its") just on the right pane. Keep the left pane free. Only one column of its for scrolling, on both desktop and mobile.
+- No inner scroll on nested items (folders, projects), just show a few items. Also no inner scroll on a file or chat, just show a few lines and be done.
+- For folders, don't nest tiles. Simply show the first n tiles with the prefix (whatever/filename), then add a "n more items pseudo tile". Same goes for projects, but without content for the files (yet). Actually, the pseudo tile should go first. Rather than say n more items, it should just say m items. for projects, we always need to show the pseudo tile.
+- Pseudo tiles should actually be thinner and have the edit and delete button on the top bar, without text, and have no "content" below them.
+- Add the pseudo marker for folders, even when there's less than n items, so we can rename or delete.
+- Chat is by default on the right, or can be made full. If a non-chat, can be on the left (default) or full. Non-chat can never be on the right, and chat can never be on the left.
+- Left pane should have nothing on top, search and add on the right/scroll column only, also for the breadcrumb, but if you leave the project, the left pane also goes away. When opening a chat on the right pane, also use full height.
+- On mobile, flip between file and chat with a "flip" button that uses a flip card.
+- On the empty left pane, there should be the vibey pijama pattern, with semi-opacity. Or perhaps a vi logo pattern, made of the small logos.
+- Highlight links with another color when in dark mode
+- For the chat, eliminate its right column almost completely, or rather, hide it. Leave the close where it is, but remove the text so that only the X is visible. A chevron to the right of its name could expand/contract the right bar, with all of its options.
+
+If the chat goes on the right, that means that email, communication and talking to agents goes on the right. The rest goes on the left.
+
+TODO:
+- Prompt that focuses always on creating a single doc for following the work, either main.md or a separate one.
+
 ## 2026-12-22
 
 Ideas that came while half asleep:
