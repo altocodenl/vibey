@@ -1,5 +1,85 @@
 # Vibey development notes
 
+## 2026-12-28
+
+I was writing an article for creative computer people who are AI skeptics, trying to convince some of them to give AI a shot, simply because I want to see what they can create with AI. I am still reeling from how much work I could get done in [tnote](https://github.com/fpereiro/tnote) (a new musical notation, with its own player) using opus 5.5, work that was so ambitious I would have only tackled if I had months to spare. But the true measure wouldn't be in what I could do, because doing it was so effortless and the AI did the overwhelming majority of it. The real measure is: what is there in tnote now? Is it more alive than before? Does it evoke the self more?
+
+I feel the notation is better. But I was emboldened to make the change by knowing that I wouldn't have to transcribe the pieces myself to the new format. In that case, by making the switch far lighter, I made the decision. If a world can be recreated faster, then the obstacles to taking it into a more alive direction also fade. As for the player, which is mostly brand new and whose code I barely browsed, what about it? It works quite well, better than the previous player. It also feels slop-py, but not enough to take away the good feeling I have about it. I still want to use it, and play music in it, and read music in it. It's not just the notation, the player also shows it well. And I could (and probably will) keep on iterating it, with AI, and making the player more alive, more useful, a way to experience some of the best music ever written.
+
+None of this could have happened in the perhaps five hours of focus I put in it. So, that little corner of the world, with the latent idea of a musical notation with certain characteristics, was brought to fruition with AI and I am quite certain that it is more alive than before.
+
+How can we keep on creating living things when the amount of human work to get anything done drops by a thousandfold? At least some of that compression has to be useful; if it wasn't, previous technological jumps would have not increased the level of life of what humans produced. If we follow Alexander, things broke down when we broke them down. When we stopped perceiving the whole. As an individual, it's now possible to make wholes far faster and bigger than before, because of the thousandfold jump. The question is: if I'm not writing every line of code myself, can (following the builder's injunction) everything I make be a being? Or rather, everything that the AI and I make can be a being?
+
+And with vibey is the same. The sparse hours I put in it have yielded something quite more powerful than what I would have managed without AI. And I am making bold reworks on it almost effortlessly, from a technical perspective.
+
+The question I face as a maker, is: can I create more life with AI than without it? If so, how? How do I avoid creating nonliving structure using AI? Perhaps it's just as simple as holding the field of latent centers in my mind, then work on the next thing and make sure it increases the life of the whole. And keep on going.
+
+Todos are just latent centers. "Finishing" them makes no sense. The work is always in progress, unless it is dead.
+
+When I open a new project, I just want to see main and main.chat. The chat is where I can start doing things, unless I want to write myself.
+
+I should be able to open multiple files on each pane, and cycle through them. There should be a way to open something existing, which simply hides what's on the right pane and shows the list, and when you click on it it opens it and restores the right pane. Then, there should be < Prev Next > buttons for that pane. close just closes it. add is still necessary, in case you want to make something new.
+
+TODO loose:
+- Multiple files on each pane: cycle through them.
+- Prompt that focuses always on creating a single doc for following the work, either main.md or a separate one.
+- PRIVATE key on access: reject any other access from anybody except the owner
+- Public project showing twice for invited user?
+- Solve why admin doesn't see vibey-host in local on first boot.
+- Add font colors and text background to docs, just that for now.
+- Quick project restore.
+- main.chat
+- add created date as field to sessions.
+- cloud mode while being local! can connect to vibey and access it, and bring projects into your local.
+- document command to run without internet if already run
+- add an open local model as option, with two levels.
+- import project .zip as new project
+- numbers on dialog of To
+- keep on playing media file when switching panes on it
+- Shortcuts iframe, for a user.
+- server apps: logs, run on the spot if it's a js with nohup and logs, if you have run permissions
+- notifications
+- thumbnails
+
+TODO big:
+   - demos
+      - the trip
+      - the quote
+      - the checklist
+      - the website
+   - migration
+      - personal blog
+      - altocode home
+      - github repos
+      - user #2
+      - user #3
+   - devops
+      - simple client secret vault, with authenticator included
+      - destek
+         - logs
+         - stats
+         - pings
+      - renew wildcard subdomain automatically
+   - engine
+      - engine projects
+      - show better "in progress" state for projects in a new engine (do it on engine creation): build the images as soon as the engine is provisioned, show it as in progress in the db too
+      - vibey/engine.md: grant others the right to create projects & open ports
+      - redirect traffic from domain: certbot, redirect single path, redirect to folder (forbid going up past the original target)
+      - provision engines
+   - access
+      - ask for consent before running AI on a project you don't own
+      - email to project
+   - project
+      - autobackup
+      - CSRF tokens to prevent CSRF attacks between projects (CSRF from outside Vibey is already mostly covered by headers): support GET /auth/user, change prompt
+   - tests: local mode, client tests
+
+thegoodstuff is becoming more and more necessary. the true signal is what works and is loved by another human that already uses/loves a few things that I myself use/love. If each of these is personal and links to others', it can be a web of what we love and recommend. And it's less hackable than links, because you have one per person, sort of.
+
+## 2026-12-27
+
+For running it locally, do I even need docker? It could all just run in the browser, perhaps. Zero install. Perhaps save things to local files.
+
 ## 2026-12-26
 
 https://yegge.ai/essays/the-anthropic-hive-mind/
