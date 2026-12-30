@@ -441,6 +441,7 @@ File reads and message reads require read access to their path, which `PUBLIC` g
 - `keydown`, `keyup`, `blur`: forwarded to `B.call` so responders can react to keyboard state (e.g. detecting the Command key).
 - `visibilitychange`: when the tab regains focus and the user is logged in or a login link has been requested, reads `GET /auth/user`. For a logged-in user, sets `user.credentials`, so that credentials added in settings show up in the chat. When a login link has been requested and the user logged in via the link, opens `returnTo` if set; otherwise sets user state, navigates home and shows a welcome snackbar.
 - `window.onerror`: reports client errors to the server via `report error`. Ignores ResizeObserver errors.
+- `message`: sets the height of a live html block (an `iframe[data-live]`) to the `vibeyHeight` its frame posts. Ignores other messages, and messages from other frames.
 
 #### General
 
@@ -452,9 +453,9 @@ File reads and message reads require read access to their path, which `PUBLIC` g
 - `test *`: sets `test` to `{enabled: true}`. Loads the client side test suite (`test.js`) only if the logged in user is admin.
 - `navigate <targetPath>`: reads and optionally updates the hash. `home` opens `#/f` on the user's personal subdomain, or on `public` when logged out. On a project host, `login` and `settings` open the main host. Code navigates to projects as `files/<projectId>[/<filename>]`, which loads the project's subdomain of the main host (from `list.projects`, or the project id), at `#/f`, or `#/f/#lp/<filename>` with the file in the left pane, from either host. If the current hash doesn't match the target path, it sets the hash. If the existing hash matches the target, it calls `read hash`.
 - `go back`: calls `history.back ()` if there is a referrer, otherwise navigates home.
-- `go list <changes> [replace]`: builds the list view hash from the current folder, search and panes, overridden by `changes` (`folder`, `search`, `0`, `1`; a pane is `{name, full}`, or undefined to close it), and sets it. With `replace`, replaces the history entry instead. Calls `read hash` when the hash doesn't change.
-- `open file <name>`: opens the file in the full pane, otherwise the focused pane, otherwise the open one. A chat opened next to a single pane goes to the other side; anything else opened next to a single right pane goes to the left one. Anything other than a chat opens full when no pane is open.
-- `read hash`: handles `verify/<loginLink>` and checks that the requested view is reachable by the user. On a project host (when the page's host differs from its `base-host` meta tag), the only view is `list`, at `f[/<folder>][/#s/<query>][/#<l|r><p|f>/<filename>]...`, and other hashes navigate to `f`; on the main host, hashes other than `login`, `settings` and `verify` navigate home. `login/<path>`, with a path under `/auth/project/`, opens the path if logged in; otherwise stores it at `returnTo` and navigates to login. Anonymous users navigating to `settings` go to login. In the list view, sets or removes `search.list.folder` and `search.list.query`, and sets `files.0` (left pane) and `files.1` (right pane) from the `#l…` and `#r…` segments, where `p` shows the file in its pane and `f` shows it full. The full pane takes the focus; otherwise a newly opened file does, then the file that had it. Each pane whose file changed has its `content` cleared and is read through `read file`. It keeps edit mode (`files.<index>.mode` set to `edit`) when its new file came from the other pane in edit mode, or, for a file new to the panes, when the pane was in edit mode. Calls `read project` if `list.items` isn't loaded. In the settings view, calls `read engines`.
+- `go list <changes> [replace]`: builds the list view hash from the current folder, search and panes, overridden by `changes` (`folder`, `search`, `0`, `1`; a pane is `{name, full}`, or undefined to close its file), and sets it. A pane's file is added to its pile, right after the file it replaces, unless already there. Closing removes the shown file from the pile and shows the one before it (or after, if it was first); the pane empties with its pile. With `replace`, replaces the history entry instead. Calls `read hash` when the hash doesn't change.
+- `open file <name>`: opens a chat in the right pane and anything else in the left one, through `go list`, adding it to that pane's pile. It stays full if its pane is full, and a full pane on the other side goes back to its side. Clears `opening`, so the right pane shows again.
+- `read hash`: handles `verify/<loginLink>` and checks that the requested view is reachable by the user. On a project host (when the page's host differs from its `base-host` meta tag), the only view is `list`, at `f[/<folder>][/#s/<query>][/#<l|r><p|f|h>/<filename>]...`, and other hashes navigate to `f`; on the main host, hashes other than `login`, `settings` and `verify` navigate home. `login/<path>`, with a path under `/auth/project/`, opens the path if logged in; otherwise stores it at `returnTo` and navigates to login. Anonymous users navigating to `settings` go to login. In the list view, sets or removes `search.list.folder` and `search.list.query`, sets `piles` from the `#l…` and `#r…` segments in order, chats in the right pile and anything else in the left one, and sets `files.0` (left pane) and `files.1` (right pane) from them, where `p` shows the file in its pane, `f` shows it full and `h` keeps it in the pile without showing it. A pile with no shown file shows its last one. The full pane takes the focus; otherwise a newly opened file does, then the file that had it. Each pane whose file changed has its `content` cleared and is read through `read file`. It keeps edit mode (`files.<index>.mode` set to `edit`) when its new file came from the other pane in edit mode, or, for a file new to the panes, when the pane was in edit mode. Calls `read project` if `list.items` isn't loaded. In the settings view, calls `read engines`.
 - `stop propagation`: a helper to stop the bubbling up of an event (like a click).
 - `snackbar <type> [message] [keep]`: shows a notification with type (`ok`, `warning`, `error`, or `yellow`, which shows spinnies). Auto-clears after 4 seconds unless `keep` is set. `snackbar clear` dismisses it immediately.
 - `get|post|put|delete <path> [body] [callback]`: makes an AJAX request. Puts the CSRF header in `post`, `put` and `delete` requests if the CSRF token is available. Adds `x-test: 1` when `test` is truthy. On 403 from a non-auth path, resets user state and redirects to login. Reports errors to the server.
@@ -562,8 +563,8 @@ Responders that take an `index` act on that pane: 0 is the left pane, 1 is the r
 - `scroll message <id>`: smoothly scrolls the message with that lowercased UUID to the top of the chat, if it is rendered.
 - `change content|files|view`: for each pane showing a loaded chat, sets `pending.<index>.messages` to the `file/messageId` keys of its messages with `pending 1` in their headers. Clears the list for other panes.
 - `change pending.<index>.messages`: starts a 100ms polling interval for each new key and clears intervals for keys no longer pending. Calls `GET /project/message/<messageId>/<file>`, skipping ticks while a request or its follow-up appends are in flight. Checks file and interval before replacing only that message in the pane's `content`, then emits `change content`. Fetches each id in `next` that is not yet in `content` through the same endpoint and appends it in order, so new pending messages start their own polling. When the updated message is no longer pending or prints its exit code, refreshes the file list; does not write to the server or recreate the draft editor directly. When nothing is pending, polls the pane's file every two seconds: chats reread their last message and append any ids in `next`; other text files, and chats with no messages yet, are reread through `GET /f/<path>?raw=1` and, when no local edits are pending, the changed lines are applied to the open file editor.
-- `change content|files` (priority `1001`): before views redraw, stores in `messages.<index>.atBottom` (via `mset`, without a change event) whether `#messages-<n>` is within 50px of its bottom. Measuring before rendering keeps large appends, such as tool-call messages, from breaking the stick-to-bottom behaviour.
-- `change content|files` (priority `-1001`): after rendering, scrolls each `#messages-<n>` to its `scrollHeight` if `messages.<index>.atBottom` is set.
+- `change content|files` (priority `1001`): before views redraw, stores in `messages.<index>.atBottom` (via `mset`, without a change event) whether `#messages-<n>` is within 50px of its bottom, and in `scrollTop.<index>` the name and scroll position of the pane's rendered file (`#file-view-<n>`). Measuring before rendering keeps large appends, such as tool-call messages, from breaking the stick-to-bottom behaviour.
+- `change content|files` (priority `-1001`): after rendering, scrolls each `#messages-<n>` to its `scrollHeight` if `messages.<index>.atBottom` is set, and restores the scroll position of `#file-view-<n>` if it still shows the same file, so updates to a file keep its place.
 - `change content|files`: answers a `client-run` tool call in each pane's chat, including one already waiting when the chat loads. Ignored with `project.read`, and unless the chat's last message from a person (not `ai-*`, `client`, `cron`, `main.md`, `shell`, `systemPrompt` or `token`) is from the current user, so another user's agent can't run code with this user's session. If the chat's last message is a finished `client-run` tool message from `shell` with an empty result, and this client hasn't already started on it, evaluates its command as an expression, waits for it if it's a promise, and posts the value as JSON (or `Error: <message>`) through `POST /project/message`, from `client`, to the AI model that made the call. Then rereads the chat if the pane still shows it.
 - `create message <index> <to> <body>`: posts to the pane's chat through `POST /project/message`, trimming the recipient and defaulting it to `all` when blank. Ignores blank messages. Reads the body from the chat editor when present, to include text still being composed on mobile, unless the body is `fresh`. The eraser button on the rail of chat panes (shown without `project.read`) calls it with `all` and `fresh`, so AI runs after it only see the system prompt, the latest `main.md` and the messages from `fresh` on. Shows a warning snackbar instead of posting to an AI model without credentials. On success, if the pane still shows the chat, clears the draft if unchanged and refreshes the file list and chat. Preserves the draft on failure.
 - `download message <index> <id>`: downloads the file in a `base64 1` message of the pane's chat, triggered by the Save button under the message number. Decodes the single-line body into a Blob and downloads it through a temporary anchor named after the message's `name` header (`file` if absent). Ignores messages without the `base64 1` header.
@@ -584,10 +585,12 @@ editor 1 <CodeMirror instance>
 
 #### Store
 
-Entries indexed by pane (`clientApp`, `files`, `messages`, `pending`, `search content`, `show actions`, `sqlite`) follow `content`: the first entry is the left pane, the second is the right pane. Either pane can be shown full.
+Entries indexed by pane (`bottom`, `clientApp`, `files`, `messages`, `pending`, `piles`, `scrollTop`, `search content`, `show actions`, `sqlite`) follow `content`: the first entry is the left pane, the second is the right pane. Either pane can be shown full.
 
 ```
 apps <array of ports> // Listening ports the caller can access, shown as `APP:<port>` entries above the files
+bottom 1 <integer|undefined> // Number of the chat's last message whose top is on screen, set on scroll; shown as MM/NN messages next to the chat's name
+       2 ...
 clientApp 1 app <{load, close}|undefined> // undefined if evaluation failed
             element <DOM element> // The `#client-app-<n>` element the app is mounted in
             name <filename> // Kept, with `state`, after the app stops
@@ -646,6 +649,7 @@ new engine ip "<IP>"
             name "<project name>"
     type "chat|file"
     upload <array of files|undefined> // Picked through Upload file or Upload folder, uploaded by `create file`
+opening <true|undefined> // Set by the Open button on a pane's rail; the right column shows the file list until a file is opened
 pkce account confirm <provider|undefined>
              loading <provider|undefined>
              provider <provider|undefined>
@@ -655,6 +659,8 @@ pending 1 messages <array of "file/messageId">
           idle <timeout ID|undefined> // Checks for new messages while nothing is pending
           requests <map of "file/messageId" to interval ID>
         2 ...
+piles 1 <array of filenames> // Files open in the pane, in order; `files.<index>.name` is the one shown, Prev and Next on the rail cycle through them
+      2 ...
 project id <projectId|public|userId>
         name "<project name>"
         ownerId <userId>
@@ -664,6 +670,8 @@ project id <projectId|public|userId>
              history <integer> // Bytes that `clear history` would free
 recent projects <array of {id, name}> // Up to three other owned projects, most recently active first
 returnTo "</auth/project/... path>" // Set from `#/login/<path>`; opened instead of home once the user logs in
+scrollTop 1 <{name, top}|undefined> // Scroll position of the pane's rendered file, saved before a redraw and restored after it
+          2 ...
 search content 1 count <integer>
                  current <integer>
                  query <text|undefined>

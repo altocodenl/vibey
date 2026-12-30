@@ -161,6 +161,13 @@ window.addEventListener ('beforeunload', function (ev) {
    if (B.get ('upload') || (B.get ('fileEdits') || []).length) ev.preventDefault ();
 });
 
+window.addEventListener ('message', function (ev) {
+   if (! ev.data || typeof ev.data.vibeyHeight !== 'number') return;
+   document.querySelectorAll ('iframe[data-live]').forEach (function (frame) {
+      if (frame.contentWindow === ev.source) frame.style.height = ev.data.vibeyHeight + 'px';
+   });
+});
+
 // `mobile` is true below tachyons' `-ns` breakpoint (30em) and absent otherwise, so views can branch on `B.get ('mobile')`.
 dale.go (['DOMContentLoaded', 'resize'], function (type) {
    window.addEventListener (type, function () {
@@ -270,8 +277,19 @@ B.mrespond ([
 
    ['go', 'list', function (x, changes, replace, tab) {
       var next = {folder: B.get ('search', 'list', 'folder'), search: B.get ('search', 'list', 'query'), 0: B.get ('files', 0), 1: B.get ('files', 1), ... changes};
+      var piles = dale.go ([0, 1], function (index) {
+         var pile = (B.get ('piles', index) || []).slice (), position = pile.indexOf (B.get ('files', index, 'name'));
+         if (changes && index in changes && ! (next [index] && next [index].name)) {
+            if (position !== -1) pile.splice (position, 1);
+            next [index] = pile.length ? {name: pile [Math.max (0, position - 1)]} : undefined;
+         }
+         if (next [index] && next [index].name && ! inc (pile, next [index].name)) pile.splice (position + 1, 0, next [index].name);
+         return pile;
+      });
       var hash = '#/f' + (next.folder ? '/' + filePath (next.folder) : '') + (next.search ? '/#s/' + encodeURIComponent (next.search) : '') + dale.go ([0, 1], function (index) {
-         if (next [index] && next [index].name) return '/#' + (index ? 'r' : 'l') + (next [index].full ? 'f' : 'p') + '/' + filePath (next [index].name);
+         return dale.go (piles [index], function (name) {
+            return '/#' + (index ? 'r' : 'l') + (next [index] && name === next [index].name ? (next [index].full ? 'f' : 'p') : 'h') + '/' + filePath (name);
+         }).join ('');
       }).join ('');
       if (tab) return window.open (hash, '_blank');
       if (replace) history.replaceState (null, '', hash);
@@ -287,6 +305,7 @@ B.mrespond ([
       var changes = {[index]: {full: full === index, name: name}};
       if (full === 1 - index) changes [1 - index] = {name: names [1 - index]};
       if (B.get ('mobile')) B.call (x, 'set', 'flipped', index === 1);
+      B.call (x, 'rem', [], 'opening');
       B.call (x, 'go', 'list', changes);
    }],
 
@@ -329,15 +348,20 @@ B.mrespond ([
          var folder = [];
          while (segments.length && segments [0] [0] !== '#') folder.push (decodeURIComponent (segments.shift ()));
          var search = segments [0] === '#s' ? decodeURIComponent (segments.splice (0, 2) [1] || '') : '';
-         var names = [], full;
-         while (inc (['#lp', '#lf', '#rp', '#rf'], segments [0])) {
+         var names = [], full, piles = [[], []];
+         while (inc (['#lp', '#lf', '#lh', '#rp', '#rf', '#rh'], segments [0])) {
             var pane = segments.shift (), path = [];
             while (segments.length && segments [0] [0] !== '#') path.push (decodeURIComponent (segments.shift ()));
             if (! path.length || (subdomain === 'vibey-host' && path.join ('/') === 'APP:5353')) continue;
             var side = /\.chat\.md$/.test (path.join ('/')) ? 1 : 0;
-            names [side] = path.join ('/');
+            if (! inc (piles [side], path.join ('/'))) piles [side].push (path.join ('/'));
+            if (pane [2] !== 'h') names [side] = path.join ('/');
             if (pane [2] === 'f' && full === undefined) full = side;
          }
+         dale.go ([0, 1], function (index) {
+            if (! names [index] && piles [index].length) names [index] = piles [index] [piles [index].length - 1];
+         });
+         B.call (x, 'set', 'piles', piles);
          if (folder.length) B.call (x, 'set', ['search', 'list', 'folder'], folder.join ('/'));
          else               B.call (x, 'rem', ['search', 'list'], 'folder');
          if (search) B.call (x, 'set', ['search', 'list', 'query'], search);
@@ -857,11 +881,9 @@ B.mrespond ([
          if (search) return (search !== search.toLowerCase () ? file.name : file.name.toLowerCase ()).indexOf (search) !== -1 && shown++ < limit ? file : undefined;
          var rest = file.name.slice (prefix.length).split ('/');
          if (rest.length === 1) return shown++ < limit ? file : undefined;
-         if (seen [rest [0]] === undefined) seen [rest [0]] = shown++ < limit ? [] : false;
-         var entries = seen [rest [0]];
-         if (! entries) return;
-         if (entries.indexOf (rest [1]) === -1 && entries.length <= folderPreviewLimit) entries.push (rest [1]);
-         if (rest.length === 2 && entries.indexOf (rest [1]) !== -1) return file;
+         if (seen [rest [0]] === undefined) seen [rest [0]] = shown++ < limit ? 0 : false;
+         if (seen [rest [0]] === false || seen [rest [0]]++ > folderPreviewLimit) return;
+         return file;
       }), async function (file) {
          if (/\.(avif|bmp|gif|jpe?g|png|svg|webp)$/i.test (file.name)) return;
          if (B.get ('list', 'previews', file.name) !== undefined) return;
@@ -1814,11 +1836,13 @@ B.mrespond ([
       B.call (x, 'mset', ['pending', index, 'idle'], timer);
    }],
 
-   // Before views redraw: remember whether each chat was at the bottom, since large appends (tool calls) grow it by more than the threshold.
+   // Before views redraw: remember whether each chat was at the bottom, since large appends (tool calls) grow it by more than the threshold, and where each rendered file was scrolled to.
    ['change', [/^(content|files)$/], {match: B.changeResponder, priority: 1001}, function (x) {
       dale.go ([0, 1], function (index) {
          var messages = c ('#messages-' + (index + 1));
          B.call (x, 'mset', ['messages', index, 'atBottom'], ! messages || messages.scrollHeight - messages.scrollTop - messages.clientHeight < 50);
+         var view = c ('#file-view-' + (index + 1));
+         B.call (x, 'mset', ['scrollTop', index], view ? {name: view.dataset.name, top: view.scrollTop} : undefined);
       });
    }],
 
@@ -1826,6 +1850,8 @@ B.mrespond ([
       dale.go ([0, 1], function (index) {
          var messages = c ('#messages-' + (index + 1));
          if (messages && B.get ('messages', index, 'atBottom')) messages.scrollTop = messages.scrollHeight;
+         var view = c ('#file-view-' + (index + 1)), saved = B.get ('scrollTop', index);
+         if (view && saved && saved.name === view.dataset.name) view.scrollTop = saved.top;
       });
    }],
 
@@ -3100,8 +3126,12 @@ var localPaths = function (html, folder, tile) {
          if (part === '..') parts.pop ();
          else if (part !== '.' && part !== '') parts.push (part);
       });
-      if (tag.toLowerCase () === 'a') return prefix + '#/f/#lp/' + filePath (parts.join ('/')) + '" data-path="' + original + '"';
+      if (tag.toLowerCase () === 'a') return prefix + '#/f/#lp/' + filePath (parts.join ('/')) + '" data-file="' + filePath (parts.join ('/')) + '" data-path="' + original + '" onclick="if (! event.metaKey && ! event.ctrlKey && ! event.shiftKey) {event.preventDefault (); event.stopPropagation (); B.call (\'open\', \'file\', decodeURIComponent (this.dataset.file));}"';
       return prefix + '/f/' + filePath (parts.join ('/')) + '" data-path="' + original + '"';
+   }).replace (/<pre><code class="language-html">([\s\S]*?)<\/code><\/pre>/g, function (match, code) {
+      if (tile) return match;
+      var resize = '&lt;script&gt;new ResizeObserver (function () {parent.postMessage ({vibeyHeight: document.documentElement.scrollHeight}, &#39;*&#39;);}).observe (document.body);&lt;/script&gt;';
+      return match.replace ('<pre>', '<pre style="display: none">') + '<iframe class="bg-white bn br2 db w-100" data-generated data-live sandbox="allow-scripts" srcdoc="' + code + resize + '" style="height: 9.375rem"></iframe>';
    });
 }
 
@@ -3118,7 +3148,7 @@ views.railButton = function (icon, label, attributes, active, tooltip) {
 }
 
 views.list = function () {
-   return B.view ([['mobile'], ['project', 'name'], ['project', 'read'], ['files', 0, 'name'], ['files', 1, 'name'], ['files', 0, 'full'], ['files', 1, 'full'], ['user', 'id'], ['project', 'pseudo'], ['project', 'id']], function (mobile, project, read, first, second, firstFull, secondFull, userId, pseudo, projectId) {
+   return B.view ([['mobile'], ['project', 'name'], ['project', 'read'], ['files', 0, 'name'], ['files', 1, 'name'], ['files', 0, 'full'], ['files', 1, 'full'], ['user', 'id'], ['project', 'pseudo'], ['project', 'id'], ['opening']], function (mobile, project, read, first, second, firstFull, secondFull, userId, pseudo, projectId, opening) {
       var all, previews, search, folder, prefix;
       var names = [first, second];
       var canCreate = ! read || (pseudo && pseudo !== 'public');
@@ -3137,7 +3167,7 @@ views.list = function () {
          }, [views.tooltip ('E', 'right'), ['i', {class: 'bi bi-plus-lg', style: style ({'font-size': '4rem'})}], 'Add']];
       };
       // On mobile, an open file always takes the full pane.
-      var full = firstFull ? 0 : secondFull ? 1 : mobile && (first || second) ? (first ? 0 : 1) : undefined;
+      var full = opening ? undefined : firstFull ? 0 : secondFull ? 1 : mobile && (first || second) ? (first ? 0 : 1) : undefined;
       var refresh = function () {
          all = dale.fil (B.get ('list', 'items'), undefined, function (file) {
             if (! B.get ('show', 'chats') || /\.chat\.md$/.test (file.name)) return file;
@@ -3167,9 +3197,11 @@ views.list = function () {
             if (file.name.indexOf (prefix) === 0 && (search !== search.toLowerCase () ? file.name : file.name.toLowerCase ()).indexOf (search) !== -1) return file;
          }) : dale.acc (group (prefix), [], function (items, item) {
             if (! item.folder) return items.concat (item);
-            var children = group (item.name + '/');
+            var children = dale.fil (all, undefined, function (file) {
+               if (file.name.indexOf (item.name + '/') === 0) return {... file, child: true};
+            });
             var shown = children.length === folderPreviewLimit + 1 ? children.length : folderPreviewLimit;
-            return items.concat ({... item, total: children.length}, children.slice (0, shown));
+            return items.concat (item, children.slice (0, shown));
          }));
       };
       var icon = function (name) {
@@ -3333,6 +3365,7 @@ views.list = function () {
                border: (small ? '0.125rem' : '0.1875rem') + ' solid ' + css.colors [views.projectColor (file.name, true)],
                'border-left-width': small ? '0.375rem' : '0.5rem',
                height: thin ? undefined : mobile && ! small ? 'calc((100vw - 2rem) * 8 / 21)' : (small ? 5 : 11) / (mobile ? 2 : 1) + 'rem',
+               'margin-left': file.child || file.entry ? '1rem' : undefined,
                'padding-right': rail,
             }),
          }, [
@@ -3735,6 +3768,24 @@ views.list = function () {
                            onclick: create,
                            title: 'Add',
                         }, false, 'E') : '',
+                        open: views.railButton ('bi-folder2-open', 'Open', {
+                           onclick: B.ev ('set', 'opening', ! opening),
+                           title: opening ? 'Back to the pane' : 'Open a file into its pane',
+                        }, opening),
+                        cycle: function () {return B.view (['piles', index], function (pile) {
+                           pile = pile || [];
+                           var position = pile.indexOf (names [index]);
+                           if (pile.length < 2) return ['span'];
+                           return ['span', {style: style ({display: 'contents'})}, dale.go ([
+                              [-1, 'bi-chevron-left', 'Prev', 'Previous open file'],
+                              [1, 'bi-chevron-right', 'Next', 'Next open file'],
+                           ], function (option) {
+                              return views.railButton (option [1], option [2], {
+                                 onclick: B.ev ('go', 'list', {[index]: {full: B.get ('files', index, 'full'), name: pile [(position + option [0] + pile.length) % pile.length]}}),
+                                 title: option [3],
+                              });
+                           })];
+                        })},
                         panes: mobile ? (first && second ? views.railButton ('bi-arrow-repeat', 'Flip', {
                            onclick: B.ev ('flip', 'card'),
                            title: index ? 'Flip to the file' : 'Flip to the chat',
@@ -3791,7 +3842,7 @@ views.list = function () {
                   style: style ({
                      'min-height': '0',
                   }),
-               }, mobile && first && second ? ['div', {
+               }, mobile && first && second && ! opening ? ['div', {
                   class: 'flex-auto relative',
                   style: style ({
                      perspective: '1500px',
@@ -3802,14 +3853,32 @@ views.list = function () {
                }, [
                   ['div', {class: 'absolute absolute--fill flex'}, main (0)],
                   ['div', {class: 'absolute absolute--fill flex'}, main (1)],
-               ]]] : full !== undefined ? main (full) : [first ? main (0) : mobile ? '' : ['div', {
-                  class: 'flex-shrink-0',
+               ]]] : full !== undefined ? main (full) : [first && ! (mobile && opening) ? main (0) : mobile ? '' : ['div', {
+                  class: 'flex flex-shrink-0 items-center justify-center relative',
                   style: style ({
-                     ... css.pijama (),
-                     opacity: '0.5',
                      width: '61.8%',
                   }),
-               }], second ? main (1) : ['div', {
+               }, [
+                  ['div', {
+                     class: 'absolute absolute--fill',
+                     style: style ({
+                        ... css.pijama (),
+                        opacity: '0.5',
+                     }),
+                  }],
+                  second && ! opening ? ['button', {
+                     'aria-label': 'Open',
+                     class: 'b--dashed ba bg-vdeepnavy br3 dim f3 flex flex-column fw7 items-center justify-center pointer relative vborderblue-border vgreen',
+                     onclick: B.ev ('set', 'opening', true),
+                     style: style ({
+                        'border-width': '0.1875rem',
+                        height: '11rem',
+                        width: '11rem',
+                     }),
+                     title: 'Open a file into the left pane',
+                     type: 'button',
+                  }, [['i', {class: 'bi bi-folder2-open', style: style ({'font-size': '4rem'})}], 'Open']] : '',
+               ]], second && ! opening ? main (1) : ['div', {
                   class: 'flex flex-auto flex-column',
                   style: style ({
                      'min-height': '0',
@@ -4004,7 +4073,8 @@ views.filePane = function (project, index, extras) {
                }, [
                   ['style', [['.pane-frame-' + index, {
                      '--gutter': collapsed ? '1.125rem' : B.get ('mobile') ? '4rem' : '5.5rem',
-                     '--header': collapsed ? '1.75rem' : railWidth,
+                     '--header': railWidth,
+                     '--header-pad': collapsed ? '0.875rem' : '0.5rem',
                   }]]],
                   collapsed ? ['button', {
                      'aria-label': 'Close',
@@ -4027,6 +4097,8 @@ views.filePane = function (project, index, extras) {
                   }, [
                      extras.create,
                      extras.panes,
+                     extras.open,
+                     extras.cycle (),
                      /\.(avif|bmp|gif|heic|ico|jpe?g|png|svg|webp)$/i.test (file.name) ? extras.pill () : '',
                      ! isChat && (isMd || isHtml) && ! project.read ? views.railButton (mode === 'edit' ? 'bi-eye' : 'bi-pencil', mode === 'edit' ? 'View' : 'Edit', {
                         onclick: B.ev ('set', ['files', index, 'mode'], mode === 'edit' ? 'view' : 'edit'),
@@ -4080,6 +4152,7 @@ views.filePane = function (project, index, extras) {
                   gap: '0.5rem',
                   height: '2.618rem',
                   'margin-right': 'var(--header)',
+                  'padding-right': 'var(--header-pad)',
                }),
             }, [
                ['i', {class: 'bi f4 flex-shrink-0 lh-solid ' + extras.icon}],
@@ -4087,6 +4160,15 @@ views.filePane = function (project, index, extras) {
                   class: 'f6 fw7 truncate',
                   title: file.name,
                }, isApp ? 'Port ' + file.name.slice (4) : file.name.replace (/([^/])\.[^./]{1,4}$/, '$1')],
+               isChat ? B.view ([['content', index], ['pending', index, 'messages'], ['bottom', index]], function (text, pending, bottom) {
+                  var total = dale.fil ((content [index] || '').split (/^əəə head [0-9a-f-]{36}\n/im).slice (1), undefined, function (message) {
+                     if (! /^from systemPrompt$/m.test (message.slice (0, message.search (/^əəə body /m)))) return message;
+                  }).length;
+                  return ['div', {class: 'f6 flex flex-shrink-0 fw7 items-center'}, [
+                     (pending || []).length ? ['span', {class: 'dib mr2'}, views.spinny ('vnearwhite')] : '',
+                     (bottom && bottom <= total ? bottom + '/' : '') + total + (total === 1 ? ' message' : ' messages'),
+                  ]];
+               }) : '',
                isChat ? B.view (['show', 'actions', index], function (actions) {
                   return ['button', {
                      'aria-expanded': actions ? 'true' : 'false',
@@ -4254,6 +4336,8 @@ views.filePane = function (project, index, extras) {
             ['div', {
                class: 'flex-auto lh-copy outline-0 overflow-auto ph3 pv2 vnearwhite',
                contenteditable: project.read ? undefined : 'true',
+               'data-name': file.name,
+               id: 'file-view-' + (index + 1),
                oninput: project.read ? undefined : B.ev ('edit', 'file', index, {raw: 'toMarkdown (this)'}),
                opaque: true,
             }, ['LITERAL', localPaths (marked.parse (content [index] || '', {breaks: true}), file.name.split ('/').slice (0, -1).join ('/'))]],
@@ -4767,6 +4851,7 @@ views.chat = function (read, name, index) {
                };
                return ['div', {
                   class: 'border-box items-start mb3 mw-100 pr3 pv2 relative w-100',
+                  'data-index': messageIndexes [messageId.toLowerCase ()],
                   id: 'message-' + messageId.toLowerCase (),
                   style: style ({
                      display: 'grid',
@@ -4905,6 +4990,7 @@ views.chat = function (read, name, index) {
                   ['div', {
                      class: 'flex-auto messages overflow-y-auto',
                      id: 'messages-' + (index + 1),
+                     onscroll: 'var bottom = this.getBoundingClientRect ().bottom, n; this.querySelectorAll ("[data-index]").forEach (function (row) {if (row.getBoundingClientRect ().top < bottom) n = Number (row.dataset.index);}); if (n !== B.get ("bottom", ' + index + ')) B.call ("set", ["bottom", ' + index + '], n);',
                      style: style ({
                         'container-type': 'size',
                         'min-height': 0,

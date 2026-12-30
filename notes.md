@@ -1,5 +1,76 @@
 # Vibey development notes
 
+## 2026-12-29
+
+https://www.stratosphereips.org/blog/2026/12/26/hunting-for-the-worm
+"Later, at the trial in January 1990, Dean asked Robert what the password had been.
+"It's in the dictionary." Robert said.
+The password was `simple`."
+"The real bug was not the 1/7 ratio. The real bug was that the worm was doing too many things that took too long; meanwhile other worms got in, saturating the compromised hosts."
+
+Like a 90s homepage.
+
+DONE
+- When there's a file inside a nested folder, and they come first, count it towards the files being previewed and just show it.
+- Make files inside a folder shown in the list to be slightly indented to the right, and therefore a bit narrower.
+- The same should happen with projects, the files inside them should be shown a bit more nested.
+- Can we preview the files of projects from the home project?
+- When opening a link to a chat, open it on the right pane. To a non-chat, on the left one. Respect what's on the other pane already.
+- On the top of a chat, next to the name, show the total messages and put a spinny next to the number (on the left) if there are pending messages in it, also the current message so we know how far we are on the chat.
+- Don't reset the scrollbar on a file that's updated while I'm seeing it.
+- Open button on each pane: temporarily shows you the list on the right pane, when selecting a file, it opens it in its right pane and what's on the right pane is restored. Multiple files on each pane: cycle through them with two buttons: < prev and > next. Pile them up in the URL as well.
+
+TODO loose
+- When i open a new one on the chat, it closes the old chat. also, when i open a new chat, it also closes the file on the left pane. And we need a open button in the middle of the left pane when there's a chat on the right, so i don't have to close the chats to open stuff on the left pane.
+- Add font colors and text background to docs, just that for now.
+- main.chat
+- Solve why admin doesn't see vibey-host in local on first boot.
+- Quick project restore: import project .zip as new project
+- PRIVATE key on access: reject any other access from anybody except the owner
+- add created date as field to sessions.
+- numbers on dialog of To
+TODO triage
+- escape raw html, csp for /f/?
+- cloud mode while being local! can connect to vibey and access it, and bring projects into your local.
+- document command to run without internet if already run
+- add an open local model as option, with two levels.
+- Shortcuts iframe, for a user.
+- server apps: logs, run on the spot if it's a js with nohup and logs, if you have run permissions
+- notifications
+- thumbnails
+TODO big:
+   - demos
+      - the trip
+      - the quote
+      - the checklist
+      - the website
+   - migration
+      - personal blog
+      - altocode home
+      - github repos
+      - user #2
+      - user #3
+   - devops
+      - simple client secret vault, with authenticator included
+      - destek
+         - logs
+         - stats
+         - pings
+      - renew wildcard subdomain automatically
+   - engine
+      - engine projects
+      - show better "in progress" state for projects in a new engine (do it on engine creation): build the images as soon as the engine is provisioned, show it as in progress in the db too
+      - vibey/engine.md: grant others the right to create projects & open ports
+      - redirect traffic from domain: certbot, redirect single path, redirect to folder (forbid going up past the original target)
+      - provision engines
+   - access
+      - ask for consent before running AI on a project you don't own
+      - email to project
+   - project
+      - autobackup
+      - CSRF tokens to prevent CSRF attacks between projects (CSRF from outside Vibey is already mostly covered by headers): support GET /auth/user, change prompt
+   - tests: local mode, client tests
+
 ## 2026-12-28
 
 I was writing an article for creative computer people who are AI skeptics, trying to convince some of them to give AI a shot, simply because I want to see what they can create with AI. I am still reeling from how much work I could get done in [tnote](https://github.com/fpereiro/tnote) (a new musical notation, with its own player) using opus 5.5, work that was so ambitious I would have only tackled if I had months to spare. But the true measure wouldn't be in what I could do, because doing it was so effortless and the AI did the overwhelming majority of it. The real measure is: what is there in tnote now? Is it more alive than before? Does it evoke the self more?
