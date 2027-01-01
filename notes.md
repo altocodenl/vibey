@@ -1,5 +1,9 @@
 # Vibey development notes
 
+## 2026-12-31
+
+"The poet has nothing to be proud of: he is not master of the situation, but a servant. Creative work is his only possible form of existence, and his every work is like a deed he has no power to annul. For him to be aware that a sequence of such deeds is due and right, that it lies in the very nature of things, he has to have faith in the idea, for only faith interlocks the system of images." -- Tarkovsky
+
 ## 2026-12-29
 
 https://www.stratosphereips.org/blog/2026/12/26/hunting-for-the-worm
